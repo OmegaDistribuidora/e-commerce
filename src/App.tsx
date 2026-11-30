@@ -1297,7 +1297,7 @@ function StorePage({
               ))
             )}
             <a className="nav-campaigns" href="/campanhas">
-              Clube de Ofertas
+              <ShoppingCart size={16} /> Clube de Ofertas
             </a>
             <div
               className={`partners-nav-item${partnersMenuClosed ? " closed" : ""}`}
@@ -1328,7 +1328,7 @@ function StorePage({
               target="_blank"
               rel="noreferrer"
             >
-              Atendimento
+              <Headset size={16} /> Atendimento
             </a>
           </div>
         </nav>
@@ -1600,10 +1600,10 @@ function StorePage({
                         : selectedDepartment
                           ? formatCatalogName(selectedDepartment.name)
                           : selectedSupplierName
-                            ? `Produtos ${selectedSupplierName}`
+                            ? selectedSupplierName
                             : "Produtos")
                   : selectedSupplierName
-                    ? `Produtos ${selectedSupplierName}`
+                    ? selectedSupplierName
                     : query
                       ? `Resultados para “${query}”`
                       : selectedSection
@@ -1612,7 +1612,7 @@ function StorePage({
                           ? formatCatalogName(selectedDepartment.name)
                           : catalogMode === "bestsellers"
                             ? "Mais vendidos nos últimos 30 dias"
-                            : "Todos os produtos"}
+                            : ""}
               </h1>
               {campaignCode > 0 && activeCampaign?.code === campaignCode && activeCampaign.description && (
                 <p className="campaign-page-description">{activeCampaign.description}</p>
@@ -1772,7 +1772,7 @@ function StorePage({
                   className="load-more"
                   onClick={() => setVisibleCount((count) => count + 25)}
                 >
-                  Ver mais produtos <ArrowRight size={18} />
+                  Ver mais <ArrowRight size={18} />
                 </button>
               )}
             </>
@@ -1799,10 +1799,6 @@ function StorePage({
               <div className="section-heading">
                 <div>
                   <h2>Nossos parceiros</h2>
-                  <p>
-                    Selecione uma marca para ver todos os produtos desse
-                    fornecedor.
-                  </p>
                 </div>
               </div>
             </div>
@@ -2001,7 +1997,7 @@ function StorePage({
               href="/campanhas"
               onClick={() => setMenuOpen(false)}
             >
-              Clube de Ofertas
+              <ShoppingCart size={18} /> Clube de Ofertas
               <ChevronRight size={18} />
             </a>
             <a
@@ -2010,6 +2006,16 @@ function StorePage({
               onClick={() => setMenuOpen(false)}
             >
               Parceiros
+              <ChevronRight size={18} />
+            </a>
+            <a
+              className="drawer-partners drawer-support"
+              href={whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setMenuOpen(false)}
+            >
+              <Headset size={18} /> Atendimento
               <ChevronRight size={18} />
             </a>
             <a

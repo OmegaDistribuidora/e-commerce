@@ -172,7 +172,7 @@ img { display: block; max-width: 100%; }
 .featured-track { display: flex; align-items: stretch; gap: 14px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-behavior: smooth; scrollbar-width: none; padding: 3px 2px 12px; }
 .featured-track::-webkit-scrollbar { display: none; }
 .featured-track:focus-visible { outline: 2px solid var(--bright-blue); outline-offset: 2px; }
-.featured-products .product-card { flex: 0 0 clamp(185px, calc((100% - 84px) / 7), 255px); padding: 7px; scroll-snap-align: start; border: 1px solid #ffd3ad; border-radius: 15px; background: linear-gradient(145deg, #fff8f1, #fff 44%); box-shadow: 0 8px 20px rgba(252,104,0,.08); }
+.featured-products .product-card { flex: 0 0 clamp(185px, calc((100% - 84px) / 7), 255px); padding: 7px; scroll-snap-align: start; border: 0; border-radius: 15px; background: #fff; box-shadow: none; }
 .featured-products .product-image-wrap { height: 150px; }
 .featured-products .product-image-link { padding: 10px; }
 .featured-products .product-content { padding: 10px 5px 4px; }
@@ -182,7 +182,7 @@ img { display: block; max-width: 100%; }
 .featured-products .buy-button { min-height: 39px; height: auto; padding: 6px; }
 .featured-products .product-quantity-control { height: 42px; grid-template-columns: 38px minmax(0, 1fr) 38px; }
 .featured-products .product-image-wrap { background: transparent; }
-.featured-products .product-card:hover { border-color: #fc6800; box-shadow: 0 16px 32px rgba(252,104,0,.17); }
+.featured-products .product-card:hover { border-color: transparent; box-shadow: none; }
 .catalog-flow, .catalog-row-group { display: grid; gap: 32px; }
 .catalog-row-group { gap: 24px; }
 .catalog-banner { width: 100%; aspect-ratio: 6 / 1; display: grid; place-items: center; overflow: hidden; background: #fff; border-radius: 16px; }
@@ -305,7 +305,10 @@ img { display: block; max-width: 100%; }
 .drawer-department > div > button:hover, .drawer-department > div > button.active { color: var(--blue); background: #fff; }
 .drawer-department-all { font-weight: 850; color: var(--blue) !important; }
 .drawer-partners { min-height: 54px; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; color: var(--blue); font-size: 12px; font-weight: 850; border-top: 1px solid #e6edf5; }
-.drawer-campaigns { background: #FC6800; color: #fff; }
+.drawer-campaigns { justify-content: flex-start; gap: 10px; background: #FC6800; color: #fff; }
+.drawer-campaigns svg:last-child { margin-left: auto; }
+.drawer-support { justify-content: flex-start; gap: 10px; }
+.drawer-support svg:last-child { margin-left: auto; }
 .drawer-login { justify-content: flex-start; gap: 12px; }
 .drawer-login svg:last-child { margin-left: auto; }
 .cart-items { overflow-y: auto; padding: 8px 26px; flex: 1; }
@@ -893,7 +896,8 @@ img { display: block; max-width: 100%; }
 .product-detail-campaign span { font-size: 10px; }
 
 @property --campaign-glow-angle { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
-.nav-campaigns { --campaign-glow-angle: 0deg; height: calc(100% - 10px) !important; margin: 5px 4px; padding: 0 13px; border: 2px solid transparent !important; border-radius: 8px; color: #fff; display: flex; align-items: center; font-size: 12px; font-weight: 900 !important; white-space: nowrap; background: linear-gradient(#FC6800,#FC6800) padding-box, conic-gradient(from var(--campaign-glow-angle), transparent 0 52%, #fe993c 66%, #fe993c 76%, transparent 90%) border-box; box-shadow: 0 0 9px rgba(254,153,60,.28); animation: campaign-border-glow 4.5s linear infinite; }
+.nav-campaigns { --campaign-glow-angle: 0deg; height: calc(100% - 10px) !important; margin: 5px 4px; padding: 0 13px; border: 2px solid transparent !important; border-radius: 8px; color: #fff; display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 900 !important; white-space: nowrap; background: linear-gradient(#FC6800,#FC6800) padding-box, conic-gradient(from var(--campaign-glow-angle), transparent 0 52%, #fe993c 66%, #fe993c 76%, transparent 90%) border-box; box-shadow: 0 0 9px rgba(254,153,60,.28); animation: campaign-border-glow 4.5s linear infinite; }
+.nav-support { gap: 7px; }
 .nav-campaigns:hover,.nav-campaigns.active { color: #fff; background: linear-gradient(#ff8128,#ff8128) padding-box, conic-gradient(from var(--campaign-glow-angle), transparent 0 48%, #fe993c 63%, #fe993c 78%, transparent 92%) border-box; box-shadow: 0 0 11px rgba(254,153,60,.38); }
 @keyframes campaign-border-glow { to { --campaign-glow-angle: 360deg; } }
 .campaigns-main { padding: 52px 0 80px; }

@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, ChevronRight, Store, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, Headset, ShoppingCart, Store, X } from 'lucide-react'
 import { formatCatalogName } from './catalog'
 import type { CatalogDepartment } from './types'
+
+const whatsappUrl = `https://wa.me/558592020207?text=${encodeURIComponent('Olá! Venho do e-Commerce da Ômega Distribuidora e preciso de atendimento!')}`
 
 // Lista de departamentos para as páginas fora da loja (campanhas, produto, institucionais).
 // Cada opção abre a loja já filtrada pelo departamento ou seção escolhido.
@@ -45,8 +47,9 @@ export default function DepartmentDrawer({ departments, onClose }: { departments
           </div>}
         </div>
       })}</div>
-      <a className="drawer-partners drawer-campaigns" href="/campanhas">Clube de Ofertas<ChevronRight size={18} /></a>
+      <a className="drawer-partners drawer-campaigns" href="/campanhas"><ShoppingCart size={18} />Clube de Ofertas<ChevronRight size={18} /></a>
       <a className="drawer-partners" href="/parceiros">Parceiros<ChevronRight size={18} /></a>
+      <a className="drawer-partners drawer-support" href={whatsappUrl} target="_blank" rel="noopener noreferrer"><Headset size={18} />Atendimento<ChevronRight size={18} /></a>
       <a className="drawer-partners drawer-login" href="/conta">Entrar ou acessar minha conta<ChevronRight size={18} /></a>
     </aside>
   </div>
