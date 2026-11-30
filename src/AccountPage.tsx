@@ -25,6 +25,8 @@ import {
 } from "./supabase";
 import type { Customer } from "./types";
 import {
+  formatCnpj,
+  formatCpf,
   formatDocument,
   formatPhone,
   formatPostalCode,
@@ -148,6 +150,12 @@ export default function AccountPage() {
   const [resendSeconds, setResendSeconds] = useState(0);
   const [postalCodeLoading, setPostalCodeLoading] = useState(false);
   const [postalCodeError, setPostalCodeError] = useState("");
+  const [postalAddressLocks, setPostalAddressLocks] = useState({
+    addressLine: false,
+    neighborhood: false,
+    city: false,
+    state: false,
+  });
   const [serviceAreaWarning, setServiceAreaWarning] = useState(false);
   const registrationFormRef = useRef<HTMLFormElement>(null);
   const postalCodeInputRef = useRef<HTMLInputElement>(null);
@@ -173,6 +181,7 @@ export default function AccountPage() {
       setRegistrationField(name, "");
     }
     lastPostalCodeRef.current = "";
+    setPostalAddressLocks({ addressLine: false, neighborhood: false, city: false, state: false });
   }
 
   async function lookupPostalCode(value: string) {
@@ -181,6 +190,7 @@ export default function AccountPage() {
       postalCodeRequestRef.current += 1;
       lastPostalCodeRef.current = "";
       setPostalCodeLoading(false);
+      setPostalAddressLocks({ addressLine: false, neighborhood: false, city: false, state: false });
       return;
     }
     if (postalCode === lastPostalCodeRef.current)
@@ -210,9 +220,16 @@ export default function AccountPage() {
       setRegistrationField("neighborhood", data.neighborhood || "");
       setRegistrationField("city", data.city || "");
       setRegistrationField("state", data.state || "CE");
+      setPostalAddressLocks({
+        addressLine: Boolean(data.addressLine),
+        neighborhood: Boolean(data.neighborhood),
+        city: Boolean(data.city),
+        state: Boolean(data.state || "CE"),
+      });
     } catch (requestError) {
       if (requestId !== postalCodeRequestRef.current) return;
       lastPostalCodeRef.current = "";
+      setPostalAddressLocks({ addressLine: false, neighborhood: false, city: false, state: false });
       setPostalCodeError(
         requestError instanceof Error
           ? requestError.message
@@ -770,12 +787,9 @@ export default function AccountPage() {
                       inputMode="numeric"
                       value={document}
                       onChange={(event) => {
-                        setDocument(
-                          formatDocument(event.target.value).slice(
-                            0,
-                            personType === "CPF" ? 14 : 18,
-                          ),
-                        );
+                        setDocument(personType === "CPF"
+                          ? formatCpf(event.target.value)
+                          : formatCnpj(event.target.value));
                         setError("");
                       }}
                       placeholder={
@@ -954,6 +968,7 @@ export default function AccountPage() {
                         event.currentTarget.value = formatPostalCode(
                           event.currentTarget.value,
                         );
+                        setPostalAddressLocks({ addressLine: false, neighborhood: false, city: false, state: false });
                         setPostalCodeError("");
                         void lookupPostalCode(event.currentTarget.value);
                       }}
@@ -968,6 +983,8 @@ export default function AccountPage() {
                     <input
                       name="addressLine"
                       defaultValue={locatedCustomer?.addressLine}
+                      readOnly={postalAddressLocks.addressLine}
+                      className={postalAddressLocks.addressLine ? "address-autofilled" : undefined}
                       required
                     />
                   </label>
@@ -991,6 +1008,8 @@ export default function AccountPage() {
                     <input
                       name="neighborhood"
                       defaultValue={locatedCustomer?.neighborhood}
+                      readOnly={postalAddressLocks.neighborhood}
+                      className={postalAddressLocks.neighborhood ? "address-autofilled" : undefined}
                       required
                     />
                   </label>
@@ -999,6 +1018,8 @@ export default function AccountPage() {
                     <input
                       name="city"
                       defaultValue={locatedCustomer?.city}
+                      readOnly={postalAddressLocks.city}
+                      className={postalAddressLocks.city ? "address-autofilled" : undefined}
                       required
                     />
                   </label>
@@ -1008,6 +1029,8 @@ export default function AccountPage() {
                       name="state"
                       maxLength={2}
                       defaultValue={locatedCustomer?.state}
+                      readOnly={postalAddressLocks.state}
+                      className={postalAddressLocks.state ? "address-autofilled" : undefined}
                       onChange={(event) => {
                         event.currentTarget.value = event.currentTarget.value
                           .replace(/[^a-z]/gi, "")

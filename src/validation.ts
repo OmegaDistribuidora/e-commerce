@@ -2,19 +2,25 @@ export function onlyDigits(value: string, maxLength = 14) {
   return value.replace(/\D/g, '').slice(0, maxLength)
 }
 
-export function formatDocument(value: string) {
-  const normalized = onlyDigits(value)
-  if (normalized.length <= 11) {
-    return normalized
-      .replace(/^(\d{3})(\d)/, '$1.$2')
-      .replace(/^(\d{3})\.(\d{3})(\d)/, '$1.$2.$3')
-      .replace(/\.(\d{3})(\d)/, '.$1-$2')
-  }
+export function formatCpf(value: string) {
+  return onlyDigits(value, 11)
+    .replace(/^(\d{3})(\d)/, '$1.$2')
+    .replace(/^(\d{3})\.(\d{3})(\d)/, '$1.$2.$3')
+    .replace(/\.(\d{3})(\d)/, '.$1-$2')
+}
+
+export function formatCnpj(value: string) {
+  const normalized = onlyDigits(value, 14)
   return normalized
     .replace(/^(\d{2})(\d)/, '$1.$2')
     .replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3')
     .replace(/\.(\d{3})(\d)/, '.$1/$2')
     .replace(/(\/\d{4})(\d)/, '$1-$2')
+}
+
+export function formatDocument(value: string) {
+  const normalized = onlyDigits(value)
+  return normalized.length <= 11 ? formatCpf(normalized) : formatCnpj(normalized)
 }
 
 export function formatPhone(value: string) {
