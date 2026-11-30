@@ -56,7 +56,7 @@ export default function FeaturedProductsManager({ products }: { products: StaffC
   }
 
   return <section className="featured-manager">
-    <p>Escolha até cinco produtos para aparecer logo abaixo do banner principal. Ajuste a ordem com as setas. Produtos indisponíveis para um cliente ficam ocultos para ele.</p>
+    <p>Escolha até 30 produtos para o carrossel abaixo do banner principal. Ajuste a ordem com as setas. Produtos indisponíveis para um cliente ficam ocultos para ele.</p>
     {error && <div className="staff-alert error">{error}</div>}
     {message && <div className="staff-alert success">{message}</div>}
     <div className="featured-manager-selected">
@@ -75,10 +75,10 @@ export default function FeaturedProductsManager({ products }: { products: StaffC
       })}
     </div>
     <label className="featured-manager-search"><Search size={20} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar produto por nome ou código" aria-label="Buscar produto para destacar" /></label>
-    {search.trim() && <div className="featured-manager-results">{matches.length ? matches.map((product) => <button type="button" key={product.id} disabled={selectedIds.length >= 5} onClick={() => setSelectedIds((current) => [...current, product.id])}>
+    {search.trim() && <div className="featured-manager-results">{matches.length ? matches.map((product) => <button type="button" key={product.id} disabled={selectedIds.length >= 30} onClick={() => setSelectedIds((current) => [...current, product.id])}>
       {product.image ? <img src={product.image} alt="" /> : <ImageOff />}
       <span><strong>{product.name}</strong><small>Cód. {product.code} · {product.brand}</small></span><Plus size={19} />
     </button>) : <p>Nenhum produto encontrado.</p>}</div>}
-    <div className="featured-manager-actions"><span><Star size={18} /> {selectedIds.length} de 5 produtos</span><button type="button" className="primary-button" onClick={save} disabled={saving}><Save size={19} /> {saving ? 'Salvando...' : 'Salvar destaques'}</button></div>
+    <div className="featured-manager-actions"><span><Star size={18} /> {selectedIds.length} de 30 produtos</span><button type="button" className="primary-button" onClick={save} disabled={saving}><Save size={19} /> {saving ? 'Salvando...' : 'Salvar destaques'}</button></div>
   </section>
 }

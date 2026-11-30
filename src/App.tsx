@@ -128,6 +128,8 @@ function StorePage({
 }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [featuredProducts, setFeaturedProducts] = useState<Product[]>([]);
+  const featuredTrackRef = useRef<HTMLDivElement>(null);
+  const [featuredScroll, setFeaturedScroll] = useState({ previous: false, next: false });
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [productsError, setProductsError] = useState("");
   const [query, setQuery] = useState(initialQuery);
@@ -268,7 +270,7 @@ function StorePage({
   useEffect(() => {
     if (!authReady) return;
     const controller = new AbortController();
-    authenticatedFetch('/api/products?featured=1&limit=5', { signal: controller.signal })
+    authenticatedFetch('/api/products?featured=1&limit=30', { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error('Destaques indisponíveis');
         return response.json();
@@ -277,6 +279,32 @@ function StorePage({
       .catch(() => setFeaturedProducts([]));
     return () => controller.abort();
   }, [authReady, customer?.id]);
+
+  useEffect(() => {
+    const track = featuredTrackRef.current;
+    if (!track) return;
+    const updateControls = () => setFeaturedScroll({
+      previous: track.scrollLeft > 2,
+      next: track.scrollLeft + track.clientWidth < track.scrollWidth - 2,
+    });
+    updateControls();
+    track.addEventListener('scroll', updateControls, { passive: true });
+    const observer = new ResizeObserver(updateControls);
+    observer.observe(track);
+    return () => {
+      track.removeEventListener('scroll', updateControls);
+      observer.disconnect();
+    };
+  }, [featuredProducts]);
+
+  function scrollFeatured(direction: -1 | 1) {
+    const track = featuredTrackRef.current;
+    if (!track) return;
+    const cardWidth = track.querySelector<HTMLElement>('.product-card')?.offsetWidth ?? 185;
+    const step = cardWidth + 14;
+    const visibleCards = Math.max(1, Math.floor((track.clientWidth + 14) / step));
+    track.scrollBy({ left: direction * visibleCards * step, behavior: 'smooth' });
+  }
 
   useEffect(() => {
     if (!authReady || campaignCode <= 0) {
@@ -1399,7 +1427,11 @@ function StorePage({
 
         {!isBannerDestination && !query && !supplierFilter && !departmentFilter && !sectionFilter && catalogMode === 'featured' && featuredProducts.length > 0 && (
           <section className="container featured-products" aria-label="Produtos em destaque">
-            <div className="product-grid">
+            {(featuredScroll.previous || featuredScroll.next) && <div className="featured-controls">
+              <button type="button" onClick={() => scrollFeatured(-1)} disabled={!featuredScroll.previous} aria-label="Ver destaques anteriores"><ChevronLeft size={20} /></button>
+              <button type="button" onClick={() => scrollFeatured(1)} disabled={!featuredScroll.next} aria-label="Ver próximos destaques"><ChevronRight size={20} /></button>
+            </div>}
+            <div className="featured-track" ref={featuredTrackRef} tabIndex={0} aria-roledescription="carrossel">
               {featuredProducts.map((product) => (
                 <ProductCard
                   key={product.id}

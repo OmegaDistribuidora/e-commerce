@@ -36,6 +36,18 @@ export const sourcePool = process.env.SOURCE_DATABASE_URL
 export async function initializeDatabase() {
   const schema = await readFile(schemaUrl, 'utf8')
   await pool.query(schema)
+  if (process.env.DATABASE_URL) {
+    const limit = await pool.query(`
+      SELECT pg_get_constraintdef(oid) AS definition
+      FROM pg_constraint
+      WHERE conrelid='site_featured_products'::regclass
+        AND conname='site_featured_products_position_check'
+    `)
+    if (!String(limit.rows[0]?.definition || '').includes('30')) {
+      await pool.query('ALTER TABLE site_featured_products DROP CONSTRAINT IF EXISTS site_featured_products_position_check')
+      await pool.query('ALTER TABLE site_featured_products ADD CONSTRAINT site_featured_products_position_check CHECK (position BETWEEN 1 AND 30)')
+    }
+  }
   await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_plan VARCHAR(30) NOT NULL DEFAULT 'avista'")
   await pool.query('ALTER TABLE products ADD COLUMN IF NOT EXISTS retail_unit_price NUMERIC(14,2)')
   await pool.query('ALTER TABLE products ADD COLUMN IF NOT EXISTS network_unit_price NUMERIC(14,2)')

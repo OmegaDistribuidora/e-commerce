@@ -3371,9 +3371,9 @@ app.get('/api/staff/featured-products', requireMarketingAccess, async (_request,
 
 app.put('/api/staff/featured-products', requireMarketingAccess, async (request, response, next) => {
   const productIds = request.body?.productIds
-  if (!Array.isArray(productIds) || productIds.length > 5 || new Set(productIds).size !== productIds.length ||
+  if (!Array.isArray(productIds) || productIds.length > 30 || new Set(productIds).size !== productIds.length ||
       !productIds.every((id) => Number.isSafeInteger(id) && id > 0)) {
-    return response.status(400).json({ message: 'Selecione até cinco produtos distintos.' })
+    return response.status(400).json({ message: 'Selecione até 30 produtos distintos.' })
   }
   const client = await pool.connect()
   try {
