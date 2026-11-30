@@ -47,11 +47,12 @@ export const customerProfileSchema = z.object({
   email: z.string().trim().email('E-mail inválido').max(180),
   postalCode: z.string().transform((value) => digits(value, 8)).refine((value) => value.length === 8, 'Informe um CEP válido'),
   addressLine: z.string().trim().min(3, 'Informe o endereço').max(180),
-  addressNumber: z.string().trim().min(1, 'Informe o número').max(20),
+  addressNumber: z.string().trim().regex(/^\d+$/, 'Informe somente números no número do endereço').max(20),
   addressComplement: z.string().trim().max(100).optional().default(''),
   neighborhood: z.string().trim().min(2, 'Informe o bairro').max(100),
   city: z.string().trim().min(2, 'Informe a cidade').max(100),
-  state: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Informe uma UF válida'),
+  state: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Informe uma UF válida')
+    .refine((value) => value === 'CE', 'No momento, atendemos exclusivamente o estado do Ceará'),
 })
 
 export const customerUpdateSchema = customerProfileSchema.omit({ document: true, email: true })

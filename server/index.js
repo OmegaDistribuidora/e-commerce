@@ -220,6 +220,45 @@ const firstAccessLimiter = rateLimit({
   message: { message: 'Muitas tentativas de primeiro acesso. Aguarde alguns minutos e tente novamente.' },
 })
 
+const postalCodeLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Muitas consultas de CEP. Aguarde alguns minutos e tente novamente.' },
+})
+
+async function fetchPostalAddress(value) {
+  const postalCode = digits(value, 8)
+  if (postalCode.length !== 8) throw new RequestError('Informe um CEP válido.', 400)
+  let lookup
+  try {
+    lookup = await fetch(`https://viacep.com.br/ws/${postalCode}/json/`, {
+      headers: { Accept: 'application/json', 'User-Agent': 'Omega-Ecommerce/1.0' },
+      signal: AbortSignal.timeout(6_000),
+    })
+  } catch (error) {
+    throw new RequestError(
+      error?.name === 'TimeoutError'
+        ? 'A consulta do CEP demorou demais. Tente novamente.'
+        : 'Não foi possível consultar o CEP agora.',
+      error?.name === 'TimeoutError' ? 504 : 503,
+    )
+  }
+  if (!lookup.ok) throw new RequestError('Não foi possível consultar o CEP agora.', 503)
+  const address = await lookup.json()
+  if (address.erro) throw new RequestError('CEP não encontrado.', 404)
+  const state = String(address.uf || '').trim().toUpperCase()
+  return {
+    postalCode,
+    addressLine: String(address.logradouro || '').trim(),
+    neighborhood: String(address.bairro || '').trim(),
+    city: String(address.localidade || '').trim(),
+    state,
+    serviceable: state === 'CE',
+  }
+}
+
 function omegaApiConfig() {
   const url = String(process.env.OMEGA_API_URL || '').trim().replace(/\/$/, '')
   const key = String(process.env.OMEGA_API_KEY || '').trim()
@@ -337,7 +376,8 @@ function winthorCustomerPayload(customer, expected = {}) {
     salesChannel: Number(customer.codigoRede) === 31 ? 'Varejo' : 'Redes',
     plazaCode: customer.codigoPraca == null ? null : Number(customer.codigoPraca),
     creditLimit: Number(customer.limiteCredito || 0),
-    blocked: Boolean(customer.bloqueado),
+    blocked: customer.bloqueado === true
+      || ['S', 'SIM', 'TRUE', '1'].includes(String(customer.bloqueado || '').trim().toUpperCase()),
   }
 }
 
@@ -408,6 +448,34 @@ async function fetchWinthorCustomer({ document, code }) {
 
 const fetchWinthorCustomerByDocument = (document) => fetchWinthorCustomer({ document })
 const fetchWinthorCustomerByCode = (code) => fetchWinthorCustomer({ code })
+
+async function prepareCustomerLink(customerId, externalId) {
+  const current = await pool.query(
+    `SELECT id, external_id, document, email, supabase_user_id, registration_status
+     FROM customers WHERE id=$1 AND active=TRUE LIMIT 1`,
+    [customerId],
+  )
+  if (!current.rows.length) throw new RequestError('Cliente não encontrado.', 404)
+  const official = await fetchWinthorCustomerByCode(externalId)
+  if (!official) {
+    throw new RequestError('Código de cliente não encontrado no cadastro comercial.', 422)
+  }
+  if (official.document !== digits(current.rows[0].document)) {
+    throw new RequestError('O CPF/CNPJ do código informado não corresponde ao cadastro do e-commerce.', 422)
+  }
+  if (!official.email) {
+    throw new RequestError('O cliente ainda não possui um e-mail válido no cadastro comercial.', 422)
+  }
+  const conflicts = await pool.query(
+    `SELECT id FROM customers
+     WHERE active=TRUE AND id<>$1 AND (external_id=$2 OR LOWER(email)=LOWER($3)) LIMIT 1`,
+    [customerId, official.code, official.email],
+  )
+  if (conflicts.rows.length) {
+    throw new RequestError('Este código de cliente ou e-mail oficial já está vinculado a outra conta.', 409)
+  }
+  return { current: current.rows[0], official }
+}
 
 async function refreshStaleOrderStatuses(orders) {
   if (!omegaApiConfig()) return
@@ -1102,7 +1170,7 @@ app.post('/api/auth/link', authLinkLimiter, async (request, response, next) => {
     }
 
     const parsedProfile = customerProfileSchema.safeParse(request.body?.profile)
-    const profile = parsedProfile.success ? parsedProfile.data : null
+    let profile = parsedProfile.success ? parsedProfile.data : null
     if (request.body?.profile && !parsedProfile.success) {
       await client.query('ROLLBACK')
       return response.status(400).json({ message: parsedProfile.error.issues[0].message, issues: parsedProfile.error.issues })
@@ -1110,6 +1178,24 @@ app.post('/api/auth/link', authLinkLimiter, async (request, response, next) => {
     if (profile && profile.email.toLowerCase() !== request.authUser.email) {
       await client.query('ROLLBACK')
       return response.status(400).json({ message: 'O e-mail confirmado precisa ser o mesmo informado no cadastro.' })
+    }
+    if (profile) {
+      const postalAddress = await fetchPostalAddress(profile.postalCode)
+      if (!postalAddress.serviceable) {
+        await client.query('ROLLBACK')
+        return response.status(422).json({
+          code: 'OUTSIDE_SERVICE_AREA',
+          message: 'No momento estamos atendendo exclusivamente o estado do Ceará. Agradecemos sua compreensão!',
+        })
+      }
+      profile = {
+        ...profile,
+        postalCode: postalAddress.postalCode,
+        addressLine: postalAddress.addressLine || profile.addressLine,
+        neighborhood: postalAddress.neighborhood || profile.neighborhood,
+        city: postalAddress.city,
+        state: postalAddress.state,
+      }
     }
 
     const metadataDocument = digits(request.authUser.userMetadata?.document)
@@ -1266,7 +1352,7 @@ app.post('/api/auth/link', authLinkLimiter, async (request, response, next) => {
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined)
     if (error?.code === '23505') return response.status(409).json({ message: 'Este acesso já está vinculado a outro cadastro.' })
-    if (error instanceof OmegaApiError) return response.status(error.status).json({ message: error.message })
+    if (error instanceof RequestError || error instanceof OmegaApiError) return response.status(error.status).json({ message: error.message })
     return next(error)
   } finally {
     client.release()
@@ -2796,6 +2882,17 @@ app.get('/api/customer/commercial-conditions', async (request, response, next) =
   }
 })
 
+app.get('/api/address/cep/:postalCode', postalCodeLimiter, async (request, response, next) => {
+  try {
+    const address = await fetchPostalAddress(request.params.postalCode)
+    response.set('Cache-Control', 'public, max-age=86400')
+    return response.json(address)
+  } catch (error) {
+    if (error instanceof RequestError) return response.status(error.status).json({ message: error.message })
+    return next(error)
+  }
+})
+
 app.post('/api/customers/lookup', firstAccessLimiter, async (request, response, next) => {
   try {
     const parsed = lookupSchema.safeParse(request.body)
@@ -2967,14 +3064,29 @@ app.post('/api/staff/orders/:id/cancel', requireCommercialAccess, async (request
 app.get('/api/staff/customers', requireCommercialAccess, async (request, response, next) => {
   try {
     const status = request.query.status === 'approved' ? 'approved' : 'pending'
+    const search = String(request.query.q || '').trim().slice(0, 120)
+    const recent = Math.min(20, Math.max(0, Number(request.query.recent) || 0))
+    const params = [status]
+    let filter = ''
+    if (status === 'approved' && search) {
+      params.push(`%${search}%`, `%${digits(search)}%`)
+      filter = ` AND (
+        CONCAT_WS(' ',legal_name,trade_name,email,phone,address_line,address_number,address_complement,neighborhood,city,state) ILIKE $2
+        OR ($3 <> '%%' AND (REGEXP_REPLACE(document,'[^0-9]','','g') LIKE $3
+          OR COALESCE(external_id::text,'') LIKE $3))
+      )`
+    }
+    const limit = status === 'approved' ? (search ? 30 : (recent || 5)) : 100
+    params.push(limit)
     const result = await pool.query(
       `SELECT id, external_id, document, person_type, legal_name, trade_name, phone, email,
               postal_code, address_line, address_number, address_complement, neighborhood,
               city, state, sales_channel, registration_status, created_at, approved_at
        FROM customers
-       WHERE active=TRUE AND registration_status=$1
-       ORDER BY created_at ASC`,
-      [status],
+       WHERE active=TRUE AND registration_status=$1${filter}
+       ORDER BY ${status === 'approved' ? 'approved_at DESC NULLS LAST, updated_at DESC' : 'created_at ASC'}
+       LIMIT $${params.length}`,
+      params,
     )
     return response.json({
       customers: result.rows.map((customer) => ({
@@ -2984,6 +3096,24 @@ app.get('/api/staff/customers', requireCommercialAccess, async (request, respons
       })),
     })
   } catch (error) {
+    return next(error)
+  }
+})
+
+app.post('/api/staff/customers/:id/link-preview', requireCommercialAccess, async (request, response, next) => {
+  try {
+    const customerId = Number(request.params.id)
+    if (!Number.isSafeInteger(customerId) || customerId < 1) {
+      return response.status(400).json({ message: 'Cliente inválido.' })
+    }
+    const parsed = staffCustomerApproveSchema.safeParse(request.body)
+    if (!parsed.success) return response.status(400).json({ message: parsed.error.issues[0].message })
+    const { official } = await prepareCustomerLink(customerId, parsed.data.externalId)
+    return response.json({ customer: official })
+  } catch (error) {
+    if (error instanceof RequestError || error instanceof OmegaApiError) {
+      return response.status(error.status).json({ message: error.message })
+    }
     return next(error)
   }
 })
@@ -3045,72 +3175,54 @@ app.post('/api/staff/customers/:id/approve', requireCommercialAccess, async (req
     }
     const parsed = staffCustomerApproveSchema.safeParse(request.body)
     if (!parsed.success) return response.status(400).json({ message: parsed.error.issues[0].message })
-    const current = await pool.query(
-      `SELECT id, document, email, supabase_user_id, registration_status
-       FROM customers WHERE id=$1 AND active=TRUE LIMIT 1`,
-      [customerId],
+    const { current: linkedCustomer, official: winthorCustomer } = await prepareCustomerLink(
+      customerId,
+      parsed.data.externalId,
     )
-    if (!current.rows.length) return response.status(404).json({ message: 'Cliente não encontrado.' })
-    if (current.rows[0].registration_status === 'approved') {
-      return response.status(409).json({ message: 'Este cadastro já foi aprovado.' })
-    }
-    const winthorCustomer = await fetchWinthorCustomerByCode(parsed.data.externalId)
-    if (!winthorCustomer) {
-      return response.status(422).json({
-        message: 'Código de cliente não encontrado no cadastro comercial. O cadastro continua em análise.',
-      })
-    }
-    if (winthorCustomer.document !== digits(current.rows[0].document)) {
-      return response.status(422).json({ message: 'O CPF/CNPJ do código informado não corresponde ao cadastro pendente.' })
-    }
-    if (!winthorCustomer.email) {
-      return response.status(422).json({ message: 'O cliente ainda não possui um e-mail válido no cadastro comercial. Cadastre o e-mail antes de aprovar.' })
-    }
-    const conflicts = await pool.query(
-      `SELECT id FROM customers
-       WHERE active=TRUE AND id<>$1 AND (external_id=$2 OR LOWER(email)=LOWER($3)) LIMIT 1`,
-      [customerId, winthorCustomer.code, winthorCustomer.email],
-    )
-    if (conflicts.rows.length) {
-      return response.status(409).json({ message: 'Este código de cliente ou e-mail oficial já está vinculado a outra conta.' })
-    }
-    const pendingCustomer = current.rows[0]
-    if (pendingCustomer.supabase_user_id && pendingCustomer.email.toLowerCase() !== winthorCustomer.email) {
-      const emailOwner = await findSupabaseUserByEmail(winthorCustomer.email)
-      if (emailOwner && emailOwner.id !== pendingCustomer.supabase_user_id) {
-        return response.status(409).json({ message: 'O e-mail oficial já pertence a outra conta de acesso.' })
+    if (linkedCustomer.supabase_user_id) {
+      const emailChanged = linkedCustomer.email.toLowerCase() !== winthorCustomer.email
+      if (emailChanged) {
+        const emailOwner = await findSupabaseUserByEmail(winthorCustomer.email)
+        if (emailOwner && emailOwner.id !== linkedCustomer.supabase_user_id) {
+          return response.status(409).json({ message: 'O e-mail oficial já pertence a outra conta de acesso.' })
+        }
       }
-      await updateSupabaseUser(pendingCustomer.supabase_user_id, {
-        email: winthorCustomer.email,
+      await updateSupabaseUser(linkedCustomer.supabase_user_id, {
+        email: emailChanged ? winthorCustomer.email : undefined,
         metadata: { account_type: 'customer', document: winthorCustomer.document, external_id: winthorCustomer.code },
       })
     }
     const result = await pool.query(
-      `UPDATE customers SET external_id=$2, person_type=$3, legal_name=$4, trade_name=$5,
-         phone=$6, email=$7, postal_code=$8, address_line=$9, address_number=$10,
-         address_complement=$11, neighborhood=$12, city=$13, state=$14, sales_channel=$15,
-         registration_status='approved', approved_at=CURRENT_TIMESTAMP, approved_by_staff_user_id=$16,
+      `UPDATE customers SET external_id=$2, document=$3, person_type=$4, legal_name=$5, trade_name=$6,
+         phone=$7, email=$8, postal_code=$9, address_line=$10, address_number=$11,
+         address_complement=$12, neighborhood=$13, city=$14, state=$15, sales_channel=$16,
+         registration_status='approved', approved_at=CURRENT_TIMESTAMP,
+         approved_by_staff_user_id=$17,
          source='erp',
          updated_at=CURRENT_TIMESTAMP
-       WHERE id=$1 AND registration_status='pending'
+       WHERE id=$1 AND registration_status IN ('pending','approved')
        RETURNING id, external_id, document, person_type, legal_name, trade_name, phone, email,
                  postal_code, address_line, address_number, address_complement, neighborhood,
                  city, state, sales_channel, registration_status, approved_at`,
       [
-        customerId, winthorCustomer.code, winthorCustomer.personType, winthorCustomer.name,
+        customerId, winthorCustomer.code, winthorCustomer.document, winthorCustomer.personType, winthorCustomer.name,
         winthorCustomer.tradeName, winthorCustomer.phone, winthorCustomer.email,
         winthorCustomer.postalCode, winthorCustomer.addressLine, winthorCustomer.addressNumber,
         winthorCustomer.addressComplement, winthorCustomer.neighborhood, winthorCustomer.city,
         winthorCustomer.state, winthorCustomer.salesChannel, request.staff.id,
       ],
     )
-    if (!result.rows.length) return response.status(409).json({ message: 'O cadastro já foi analisado por outro usuário.' })
+    if (linkedCustomer.external_id != null && Number(linkedCustomer.external_id) !== winthorCustomer.code) {
+      await pool.query('DELETE FROM customer_commercial_conditions WHERE customer_id=$1', [customerId])
+    }
     return response.json({
       customer: { ...customerJson(result.rows[0]), approvedAt: result.rows[0].approved_at },
       winthorCustomer,
+      relinked: linkedCustomer.registration_status === 'approved',
     })
   } catch (error) {
-    if (error instanceof OmegaApiError) return response.status(error.status).json({ message: error.message })
+    if (error instanceof RequestError || error instanceof OmegaApiError) return response.status(error.status).json({ message: error.message })
+    if (error?.status) return response.status(error.status).json({ message: error.message })
     return next(error)
   }
 })

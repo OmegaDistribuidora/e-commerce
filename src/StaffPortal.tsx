@@ -77,6 +77,33 @@ type AbandonedCart = {
   items: { code: number; name: string; quantity: number; unitPrice: number | null; lineTotal: number | null; image: string }[];
 };
 
+type OfficialCustomerPreview = {
+  code: number;
+  document: string;
+  personType: "CPF" | "CNPJ";
+  name: string;
+  tradeName: string;
+  email: string;
+  phone: string;
+  postalCode: string;
+  addressLine: string;
+  addressNumber: string;
+  addressComplement: string;
+  neighborhood: string;
+  city: string;
+  state: string;
+  creditLimit: number;
+  blocked: boolean;
+};
+
+type CustomerLinkDialog = {
+  customer: Customer;
+  externalId: string;
+  preview: OfficialCustomerPreview | null;
+  error: string;
+  loading: boolean;
+};
+
 const bannerNavigationOptions = [
   ["/", "Página inicial"],
   ["/#produtos", "Catálogo de produtos"],
@@ -154,6 +181,10 @@ export default function StaffPortal() {
   const [abandonedCarts, setAbandonedCarts] = useState<AbandonedCart[]>([]);
   const [pendingCustomers, setPendingCustomers] = useState<Customer[]>([]);
   const [approvedCustomers, setApprovedCustomers] = useState<Customer[]>([]);
+  const [customerSearch, setCustomerSearch] = useState("");
+  const [customerSearchResults, setCustomerSearchResults] = useState<Customer[]>([]);
+  const [customerSearchLoading, setCustomerSearchLoading] = useState(false);
+  const [customerLinkDialog, setCustomerLinkDialog] = useState<CustomerLinkDialog | null>(null);
   const [banners, setBanners] = useState<Banner[]>([]);
   const [campaigns, setCampaigns] = useState<DiscountCampaign[]>([]);
   const [editingBanner, setEditingBanner] = useState<Banner | null>(null);
@@ -234,7 +265,7 @@ export default function StaffPortal() {
       );
       requests.push(
         api<{ customers: Customer[] }>(
-          "/api/staff/customers?status=approved",
+          "/api/staff/customers?status=approved&recent=5",
         ).then((data) => setApprovedCustomers(data.customers)),
       );
     }
@@ -251,6 +282,36 @@ export default function StaffPortal() {
       setError(requestError.message),
     );
   }, [user]);
+
+  useEffect(() => {
+    if (!user || tab !== "customers" || !["ADMIN", "COMERCIAL"].includes(user.role)) return;
+    let cancelled = false;
+    const query = customerSearch.trim();
+    if (!query) {
+      setCustomerSearchResults([]);
+      setCustomerSearchLoading(false);
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      setCustomerSearchLoading(true);
+      api<{ customers: Customer[] }>(
+        `/api/staff/customers?status=approved&q=${encodeURIComponent(query)}`,
+      )
+        .then((data) => {
+          if (!cancelled) setCustomerSearchResults(data.customers);
+        })
+        .catch((requestError) => {
+          if (!cancelled) setError(requestError.message);
+        })
+        .finally(() => {
+          if (!cancelled) setCustomerSearchLoading(false);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+    };
+  }, [customerSearch, tab, user]);
 
   const filteredCatalogProducts = useMemo(() => {
     const search = normalizeSearch(productSearch.trim());
@@ -741,51 +802,68 @@ export default function StaffPortal() {
     }
   }
 
-  async function approveCustomer(
-    event: React.FormEvent<HTMLFormElement>,
-    customer: Customer,
-  ) {
+  function openCustomerLink(customer: Customer, externalId = "") {
+    setCustomerLinkDialog({ customer, externalId, preview: null, error: "", loading: false });
+  }
+
+  async function previewCustomerLink(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const externalId = Number(
-      new FormData(event.currentTarget).get("externalId"),
-    );
+    if (!customerLinkDialog) return;
+    const externalId = Number(customerLinkDialog.externalId);
     if (!Number.isSafeInteger(externalId) || externalId < 1) {
-      setError("Informe o código do cliente.");
+      setCustomerLinkDialog((current) => current ? { ...current, preview: null, error: "Informe um código de cliente válido." } : null);
       return;
     }
-    if (
-      !window.confirm(
-        `Vincular ${customer.tradeName || customer.legalName} ao código de cliente ${externalId}?`,
-      )
-    )
-      return;
-    setLoading(true);
-    setError("");
-    setNotice("");
+    setCustomerLinkDialog((current) => current ? { ...current, preview: null, error: "", loading: true } : null);
+    try {
+      const data = await api<{ customer: OfficialCustomerPreview }>(
+        `/api/staff/customers/${customerLinkDialog.customer.id}/link-preview`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ externalId }),
+        },
+      );
+      setCustomerLinkDialog((current) => current ? { ...current, preview: data.customer, error: "", loading: false } : null);
+    } catch (requestError) {
+      setCustomerLinkDialog((current) => current ? {
+        ...current,
+        preview: null,
+        loading: false,
+        error: requestError instanceof Error ? requestError.message : "Não foi possível consultar o cadastro.",
+      } : null);
+    }
+  }
+
+  async function confirmCustomerLink() {
+    if (!customerLinkDialog?.preview) return;
+    const { customer, preview } = customerLinkDialog;
+    setCustomerLinkDialog((current) => current ? { ...current, error: "", loading: true } : null);
     try {
       const data = await api<{
         customer: Customer;
         winthorCustomer: { code: number };
+        relinked?: boolean;
       }>(`/api/staff/customers/${customer.id}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ externalId }),
+        body: JSON.stringify({ externalId: preview.code }),
       });
-      setPendingCustomers((current) =>
-        current.filter((item) => item.id !== customer.id),
-      );
-      setApprovedCustomers((current) => [...current, data.customer]);
+      setPendingCustomers((current) => current.filter((item) => item.id !== customer.id));
+      setApprovedCustomers((current) => [data.customer, ...current.filter((item) => item.id !== customer.id)].slice(0, 5));
+      setCustomerSearchResults((current) => current.map((item) => item.id === customer.id ? data.customer : item));
+      setCustomerLinkDialog(null);
       setNotice(
-        `${data.customer.tradeName || data.customer.legalName} aprovado com o código de cliente ${data.winthorCustomer.code}.`,
+        data.relinked
+          ? `${data.customer.tradeName || data.customer.legalName} foi vinculado novamente ao código ${data.winthorCustomer.code}.`
+          : `${data.customer.tradeName || data.customer.legalName} foi aprovado com o código ${data.winthorCustomer.code}.`,
       );
     } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Não foi possível aprovar o cadastro.",
-      );
-    } finally {
-      setLoading(false);
+      setCustomerLinkDialog((current) => current ? {
+        ...current,
+        loading: false,
+        error: requestError instanceof Error ? requestError.message : "Não foi possível vincular o cliente.",
+      } : null);
     }
   }
 
@@ -915,7 +993,7 @@ export default function StaffPortal() {
                 className={tab === "customers" ? "active" : ""}
                 onClick={() => changeTab("customers")}
               >
-                <UserCheck /> Clientes pendentes
+                <UserCheck /> Clientes
                 {pendingCustomers.length > 0 && (
                   <b className="nav-count">{pendingCustomers.length}</b>
                 )}
@@ -992,7 +1070,7 @@ export default function StaffPortal() {
                   {
                     orders: "Pedidos do e-Commerce",
                     abandoned: "Carrinhos abandonados",
-                    customers: "Clientes pendentes",
+                    customers: "Clientes",
                     campaigns: "Clube de Ofertas",
                     coupons: "Cupons de desconto",
                     categories: "Categorias de produtos",
@@ -1054,34 +1132,15 @@ export default function StaffPortal() {
             </div>)}</div>
           </article>) : <div className="staff-empty">Nenhum carrinho abandonado no momento.</div>}
         </section>}
-        {tab === "customers" && approvedCustomers.length > 0 && (
-          <section className="approved-customers">
-            <h2>Clientes aprovados</h2>
-            {approvedCustomers.map((customer) => (
-              <article key={customer.id}>
-                <div>
-                  <strong>{customer.tradeName || customer.legalName}</strong>
-                  <small>
-                    {formatDocument(customer.document)} · CODCLI{" "}
-                    {customer.externalId ?? "—"} · {customer.email}
-                  </small>
-                </div>
-                {user.role === "ADMIN" && (
-                  <button
-                    type="button"
-                    className="order-cancel-button"
-                    disabled={loading}
-                    onClick={() => deleteCustomer(customer)}
-                  >
-                    <Trash2 /> Excluir
-                  </button>
-                )}
-              </article>
-            ))}
-          </section>
-        )}
         {tab === "customers" && (
           <section className="pending-customers">
+            <div className="customer-section-heading">
+              <div>
+                <span className="eyebrow">AGUARDANDO ANÁLISE</span>
+                <h2>Cadastros pendentes</h2>
+              </div>
+              <b>{pendingCustomers.length}</b>
+            </div>
             {pendingCustomers.length ? (
               pendingCustomers.map((customer) => (
                 <article key={customer.id} className="pending-customer-card">
@@ -1136,7 +1195,11 @@ export default function StaffPortal() {
                     </span>
                     <form
                       className="customer-approval-form"
-                      onSubmit={(event) => approveCustomer(event, customer)}
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const externalId = String(new FormData(event.currentTarget).get("externalId") || "");
+                        openCustomerLink(customer, externalId);
+                      }}
                     >
                       <input
                         name="externalId"
@@ -1145,14 +1208,8 @@ export default function StaffPortal() {
                         placeholder="Código do cliente"
                         required
                       />
-                      <button className="primary-button" disabled={loading}>
-                        {loading ? (
-                          <LoaderCircle className="spin" />
-                        ) : (
-                          <>
-                            <UserCheck /> Vincular e aprovar
-                          </>
-                        )}
+                      <button className="primary-button">
+                        <UserCheck /> Vincular e aprovar
                       </button>
                     </form>
                   </footer>
@@ -1163,6 +1220,69 @@ export default function StaffPortal() {
                 <UserCheck />
                 <h2>Nenhum cadastro pendente</h2>
                 <p>Novos clientes aguardando validação aparecerão aqui.</p>
+              </div>
+            )}
+          </section>
+        )}
+        {tab === "customers" && (
+          <section className="customer-directory">
+            <header>
+              <div>
+                <span className="eyebrow">BASE DE CLIENTES</span>
+                <h2>Localizar cliente</h2>
+                <p>Pesquise por nome, razão social, documento, código, contato ou endereço.</p>
+              </div>
+              <label className="customer-search-field">
+                <Search />
+                <input
+                  value={customerSearch}
+                  onChange={(event) => setCustomerSearch(event.target.value)}
+                  placeholder="Digite para buscar"
+                />
+                {customerSearchLoading && <LoaderCircle className="spin" />}
+              </label>
+            </header>
+
+            {customerSearch.trim() ? (
+              <div className="customer-directory-list">
+                {customerSearchResults.length ? customerSearchResults.map((customer) => (
+                  <article key={customer.id}>
+                    <button type="button" onClick={() => openCustomerLink(customer, String(customer.externalId || ""))}>
+                      <div>
+                        <strong>{customer.tradeName || customer.legalName}</strong>
+                        <small>{customer.legalName}</small>
+                        <span>{formatDocument(customer.document)} · Código {customer.externalId ?? "—"} · {customer.city}/{customer.state}</span>
+                      </div>
+                      <Pencil />
+                    </button>
+                    {user.role === "ADMIN" && (
+                      <button type="button" className="order-cancel-button" onClick={() => deleteCustomer(customer)}>
+                        <Trash2 /> Excluir
+                      </button>
+                    )}
+                  </article>
+                )) : !customerSearchLoading && <div className="staff-empty compact">Nenhum cliente encontrado.</div>}
+              </div>
+            ) : (
+              <div className="customer-directory-list">
+                <h3>Últimos 5 clientes vinculados</h3>
+                {approvedCustomers.length ? approvedCustomers.map((customer) => (
+                  <article key={customer.id}>
+                    <button type="button" onClick={() => openCustomerLink(customer, String(customer.externalId || ""))}>
+                      <div>
+                        <strong>{customer.tradeName || customer.legalName}</strong>
+                        <small>{customer.legalName}</small>
+                        <span>{formatDocument(customer.document)} · Código {customer.externalId ?? "—"} · Vinculado em {customer.approvedAt ? formatBrasiliaDateTime(customer.approvedAt) : "—"}</span>
+                      </div>
+                      <Pencil />
+                    </button>
+                    {user.role === "ADMIN" && (
+                      <button type="button" className="order-cancel-button" onClick={() => deleteCustomer(customer)}>
+                        <Trash2 /> Excluir
+                      </button>
+                    )}
+                  </article>
+                )) : <div className="staff-empty compact">Nenhum cliente vinculado ainda.</div>}
               </div>
             )}
           </section>
@@ -1508,6 +1628,80 @@ export default function StaffPortal() {
           </section>
         )}
       </main>
+      {customerLinkDialog && (
+        <div className="overlay modal-overlay customer-link-overlay" role="dialog" aria-modal="true" aria-labelledby="customer-link-title">
+          <section className="customer-link-modal">
+            <header>
+              <div>
+                <span className="eyebrow">GESTÃO DE CLIENTES</span>
+                <h2 id="customer-link-title">
+                  {customerLinkDialog.customer.registrationStatus === "approved" ? "Corrigir vínculo" : "Vincular e aprovar"}
+                </h2>
+                <p>{customerLinkDialog.customer.tradeName || customerLinkDialog.customer.legalName}</p>
+              </div>
+              <button type="button" aria-label="Fechar" onClick={() => setCustomerLinkDialog(null)}><X /></button>
+            </header>
+            <div className="customer-link-body">
+              <form className="customer-link-lookup" onSubmit={previewCustomerLink}>
+                <label>
+                  Código do cliente no cadastro comercial
+                  <span>
+                    <input
+                      inputMode="numeric"
+                      value={customerLinkDialog.externalId}
+                      onChange={(event) => setCustomerLinkDialog((current) => current ? {
+                        ...current,
+                        externalId: event.target.value.replace(/\D/g, "").slice(0, 12),
+                        preview: null,
+                        error: "",
+                      } : null)}
+                      placeholder="Digite o código"
+                      autoFocus
+                      required
+                    />
+                    <button className="secondary-button" disabled={customerLinkDialog.loading}>
+                      {customerLinkDialog.loading && !customerLinkDialog.preview ? <LoaderCircle className="spin" /> : <Search />}
+                      Consultar
+                    </button>
+                  </span>
+                </label>
+              </form>
+              {customerLinkDialog.error && <div className="customer-link-error">{customerLinkDialog.error}</div>}
+              {customerLinkDialog.preview && (
+                <div className="customer-link-preview">
+                  <h3>Você está vinculando este cliente a:</h3>
+                  <div className="customer-link-grid">
+                    <span><small>Código</small><strong>{customerLinkDialog.preview.code}</strong></span>
+                    <span><small>Nome</small><strong>{customerLinkDialog.preview.tradeName || customerLinkDialog.preview.name}</strong></span>
+                    <span><small>Razão social / nome cadastral</small><strong>{customerLinkDialog.preview.name}</strong></span>
+                    <span><small>CPF/CNPJ</small><strong>{formatDocument(customerLinkDialog.preview.document)}</strong></span>
+                    <span><small>E-mail</small><strong>{customerLinkDialog.preview.email}</strong></span>
+                    <span><small>Telefone</small><strong>{formatPhone(customerLinkDialog.preview.phone) || "—"}</strong></span>
+                    <span className="wide"><small>Endereço</small><strong>{[
+                      customerLinkDialog.preview.addressLine,
+                      customerLinkDialog.preview.addressNumber,
+                      customerLinkDialog.preview.addressComplement,
+                      customerLinkDialog.preview.neighborhood,
+                      customerLinkDialog.preview.city && `${customerLinkDialog.preview.city}/${customerLinkDialog.preview.state}`,
+                      customerLinkDialog.preview.postalCode && `CEP ${formatPostalCode(customerLinkDialog.preview.postalCode)}`,
+                    ].filter(Boolean).join(", ") || "—"}</strong></span>
+                    <span><small>Limite de crédito</small><strong>{money.format(customerLinkDialog.preview.creditLimit || 0)}</strong></span>
+                    <span><small>Situação comercial</small><strong className={customerLinkDialog.preview.blocked ? "blocked" : "available"}>{customerLinkDialog.preview.blocked ? "Bloqueado" : "Liberado"}</strong></span>
+                  </div>
+                  <p>Após a confirmação, os dados oficiais acima substituirão os dados provisórios do cadastro.</p>
+                </div>
+              )}
+            </div>
+            <footer>
+              <button type="button" className="secondary-button" onClick={() => setCustomerLinkDialog(null)} disabled={customerLinkDialog.loading}>Cancelar</button>
+              <button type="button" className="primary-button" onClick={confirmCustomerLink} disabled={!customerLinkDialog.preview || customerLinkDialog.loading}>
+                {customerLinkDialog.loading && customerLinkDialog.preview ? <LoaderCircle className="spin" /> : <UserCheck />}
+                Confirmar vínculo
+              </button>
+            </footer>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

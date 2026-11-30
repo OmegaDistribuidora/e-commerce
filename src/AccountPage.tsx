@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -146,7 +146,83 @@ export default function AccountPage() {
   const [showResetPassword, setShowResetPassword] = useState(false);
   const [showResetConfirmation, setShowResetConfirmation] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(0);
+  const [postalCodeLoading, setPostalCodeLoading] = useState(false);
+  const [postalCodeError, setPostalCodeError] = useState("");
+  const [serviceAreaWarning, setServiceAreaWarning] = useState(false);
+  const registrationFormRef = useRef<HTMLFormElement>(null);
+  const postalCodeInputRef = useRef<HTMLInputElement>(null);
+  const postalCodeRequestRef = useRef(0);
+  const lastPostalCodeRef = useRef("");
   const documentType = useMemo(() => personType, [personType]);
+
+  function setRegistrationField(name: string, value: string) {
+    const field = registrationFormRef.current?.elements.namedItem(name);
+    if (field instanceof HTMLInputElement) field.value = value;
+  }
+
+  function clearRegistrationAddress() {
+    for (const name of [
+      "postalCode",
+      "addressLine",
+      "addressNumber",
+      "addressComplement",
+      "neighborhood",
+      "city",
+      "state",
+    ]) {
+      setRegistrationField(name, "");
+    }
+    lastPostalCodeRef.current = "";
+  }
+
+  async function lookupPostalCode(value: string) {
+    const postalCode = onlyDigits(value).slice(0, 8);
+    if (postalCode.length !== 8) {
+      postalCodeRequestRef.current += 1;
+      lastPostalCodeRef.current = "";
+      setPostalCodeLoading(false);
+      return;
+    }
+    if (postalCode === lastPostalCodeRef.current)
+      return;
+    const requestId = ++postalCodeRequestRef.current;
+    lastPostalCodeRef.current = postalCode;
+    setPostalCodeLoading(true);
+    setPostalCodeError("");
+    try {
+      const response = await fetch(`/api/address/cep/${postalCode}`);
+      const data = await responseJson<{
+        addressLine?: string;
+        neighborhood?: string;
+        city?: string;
+        state?: string;
+        serviceable?: boolean;
+        message?: string;
+      }>(response);
+      if (requestId !== postalCodeRequestRef.current) return;
+      if (!response.ok) throw new Error(data.message || "CEP não encontrado.");
+      if (!data.serviceable) {
+        clearRegistrationAddress();
+        setServiceAreaWarning(true);
+        return;
+      }
+      setRegistrationField("addressLine", data.addressLine || "");
+      setRegistrationField("neighborhood", data.neighborhood || "");
+      setRegistrationField("city", data.city || "");
+      setRegistrationField("state", data.state || "CE");
+    } catch (requestError) {
+      if (requestId !== postalCodeRequestRef.current) return;
+      lastPostalCodeRef.current = "";
+      setPostalCodeError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Não foi possível consultar o CEP.",
+      );
+    } finally {
+      if (requestId === postalCodeRequestRef.current)
+        setPostalCodeLoading(false);
+    }
+  }
 
   useEffect(() => {
     if (resendSeconds <= 0) return;
@@ -779,12 +855,12 @@ export default function AccountPage() {
             <>
               <span className="eyebrow">CRIAR ACESSO · {documentType}</span>
               <h2>Complete seus dados</h2>
-              <p>
-                {locatedCustomer
-                  ? `Localizamos ${locatedCustomer.tradeName || locatedCustomer.legalName}. Confira os dados e envie o cadastro para análise.`
-                  : `Não localizamos ${formatDocument(document)}. Preencha os dados para enviarmos seu cadastro para análise.`}
-              </p>
-              <form className="registration-form" onSubmit={register}>
+              {locatedCustomer && (
+                <p>
+                  Localizamos {locatedCustomer.tradeName || locatedCustomer.legalName}. Confira os dados e envie o cadastro para análise.
+                </p>
+              )}
+              <form ref={registrationFormRef} className="registration-form" onSubmit={register}>
                 <input
                   type="hidden"
                   name="document"
@@ -869,16 +945,23 @@ export default function AccountPage() {
                   <label>
                     CEP
                     <input
+                      ref={postalCodeInputRef}
                       name="postalCode"
                       inputMode="numeric"
+                      autoComplete="postal-code"
                       defaultValue={locatedCustomer?.postalCode}
                       onChange={(event) => {
                         event.currentTarget.value = formatPostalCode(
                           event.currentTarget.value,
                         );
+                        setPostalCodeError("");
+                        void lookupPostalCode(event.currentTarget.value);
                       }}
+                      onBlur={(event) => void lookupPostalCode(event.currentTarget.value)}
                       required
                     />
+                    {postalCodeLoading && <small className="field-loading"><LoaderCircle className="spin" /> Consultando CEP</small>}
+                    {postalCodeError && <small className="field-error">{postalCodeError}</small>}
                   </label>
                   <label>
                     Endereço
@@ -892,7 +975,12 @@ export default function AccountPage() {
                     Número
                     <input
                       name="addressNumber"
+                      inputMode="numeric"
+                      pattern="[0-9]+"
                       defaultValue={locatedCustomer?.addressNumber}
+                      onChange={(event) => {
+                        event.currentTarget.value = onlyDigits(event.currentTarget.value).slice(0, 20);
+                      }}
                       required
                     />
                   </label>
@@ -1132,6 +1220,36 @@ export default function AccountPage() {
               }}
             >
               Entendi
+            </button>
+          </div>
+        </div>
+      )}
+      {serviceAreaWarning && (
+        <div
+          className="overlay modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="service-area-title"
+        >
+          <div className="success-modal service-area-modal">
+            <span>
+              <Package />
+            </span>
+            <h2 id="service-area-title">Área de atendimento</h2>
+            <p>
+              No momento estamos atendendo exclusivamente o estado do Ceará.
+              Agradecemos sua compreensão!
+            </p>
+            <button
+              type="button"
+              className="checkout-button"
+              autoFocus
+              onClick={() => {
+                setServiceAreaWarning(false);
+                window.setTimeout(() => postalCodeInputRef.current?.focus(), 0);
+              }}
+            >
+              OK
             </button>
           </div>
         </div>
