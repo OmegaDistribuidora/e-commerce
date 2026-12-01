@@ -209,6 +209,18 @@ export const staffUserSchema = z.object({
     .regex(/[a-z]/, 'Inclua uma letra minúscula na senha')
     .regex(/\d/, 'Inclua um número na senha'),
   role: z.enum(['ADMIN', 'COMERCIAL', 'MARKETING', 'TELEVENDAS', 'COBRANCA']),
+  televendasCode: z.preprocess(
+    (value) => value === '' || value == null ? null : value,
+    z.coerce.number().int('Informe um código de televendas válido').positive('Informe um código de televendas válido').nullable(),
+  ).optional().default(null),
+}).superRefine((value, context) => {
+  if (value.role === 'TELEVENDAS' && value.televendasCode == null) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['televendasCode'], message: 'Informe o código principal de televendas' })
+  }
+})
+
+export const staffTelevendasCodeSchema = z.object({
+  televendasCode: z.coerce.number().int('Informe um código de televendas válido').positive('Informe um código de televendas válido'),
 })
 
 export const bannerSchema = z.object({

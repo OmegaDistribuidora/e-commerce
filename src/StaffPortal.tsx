@@ -12,6 +12,7 @@ import {
   Building2,
   Camera,
   CheckSquare,
+  ChevronDown,
   CircleX,
   ClipboardCheck,
   Eye,
@@ -75,6 +76,12 @@ type AbandonedCart = {
   neighborhood: string; city: string; state: string; updatedAt: string;
   subtotal: number | null;
   items: { code: number; name: string; quantity: number; unitPrice: number | null; lineTotal: number | null; image: string }[];
+};
+
+type AbandonedCartsResponse = {
+  carts: AbandonedCart[];
+  minimumIdleMinutes: number;
+  scopeConfigured: boolean;
 };
 
 type OfficialCustomerPreview = {
@@ -172,6 +179,11 @@ function fromBrasiliaInput(value: string) {
   return value ? new Date(`${value}:00-03:00`).toISOString() : null;
 }
 
+function abandonedDays(value: string) {
+  const elapsed = Date.now() - new Date(value).getTime();
+  return Math.max(1, Math.floor(elapsed / 86_400_000));
+}
+
 export default function StaffPortal() {
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [user, setUser] = useState<StaffUser | null>(null);
@@ -179,6 +191,8 @@ export default function StaffPortal() {
   const [tab, setTab] = useState<Tab>("orders");
   const [orders, setOrders] = useState<Order[]>([]);
   const [abandonedCarts, setAbandonedCarts] = useState<AbandonedCart[]>([]);
+  const [abandonedScopeConfigured, setAbandonedScopeConfigured] = useState(true);
+  const [expandedAbandonedCart, setExpandedAbandonedCart] = useState<number | null>(null);
   const [pendingCustomers, setPendingCustomers] = useState<Customer[]>([]);
   const [approvedCustomers, setApprovedCustomers] = useState<Customer[]>([]);
   const [customerSearch, setCustomerSearch] = useState("");
@@ -209,6 +223,14 @@ export default function StaffPortal() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
+  const [newUserRole, setNewUserRole] = useState<StaffUser["role"]>("COMERCIAL");
+
+  function loadAbandonedCarts() {
+    return api<AbandonedCartsResponse>("/api/staff/abandoned-carts").then((data) => {
+      setAbandonedCarts(data.carts);
+      setAbandonedScopeConfigured(data.scopeConfigured);
+    });
+  }
 
   useEffect(() => {
     if (!notice) return undefined;
@@ -231,8 +253,7 @@ export default function StaffPortal() {
   useEffect(() => {
     if (!user) return;
     if (user.role === "TELEVENDAS") {
-      api<{ carts: AbandonedCart[] }>("/api/staff/abandoned-carts")
-        .then((data) => setAbandonedCarts(data.carts))
+      loadAbandonedCarts()
         .catch((requestError) => setError(requestError.message));
       return;
     }
@@ -288,8 +309,7 @@ export default function StaffPortal() {
         ),
       );
     if (user.role === "ADMIN")
-      requests.push(api<{ carts: AbandonedCart[] }>("/api/staff/abandoned-carts")
-        .then((data) => setAbandonedCarts(data.carts)));
+      requests.push(loadAbandonedCarts());
     Promise.all(requests).catch((requestError) =>
       setError(requestError.message),
     );
@@ -574,18 +594,44 @@ export default function StaffPortal() {
           email: form.get("email"),
           password: form.get("password"),
           role: form.get("role"),
+          televendasCode: form.get("televendasCode"),
         }),
       });
       const data = await api<{ users: StaffUser[] }>("/api/staff/users");
       setUsers(data.users);
       setNotice("Usuário criado com sucesso.");
       formElement.reset();
+      setNewUserRole("COMERCIAL");
     } catch (requestError) {
       setError(
         requestError instanceof Error
           ? requestError.message
           : "Não foi possível criar o usuário.",
       );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function updateTelevendasCode(event: React.FormEvent<HTMLFormElement>, staffUserId: number) {
+    event.preventDefault();
+    setLoading(true);
+    setError("");
+    setNotice("");
+    const form = new FormData(event.currentTarget);
+    try {
+      const data = await api<{ user: StaffUser; sellerCodes: number[] }>(
+        `/api/staff/users/${staffUserId}/televendas-code`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ televendasCode: form.get("televendasCode") }),
+        },
+      );
+      setUsers((current) => current.map((item) => item.id === staffUserId ? data.user : item));
+      setNotice(`Código salvo. Carteira vinculada aos códigos ${data.sellerCodes.join(", ")}.`);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Não foi possível salvar o código de televendas.");
     } finally {
       setLoading(false);
     }
@@ -1141,24 +1187,42 @@ export default function StaffPortal() {
         {tab === "abandoned" && <section className="abandoned-carts">
           <div className="abandoned-intro">
             <p>Carrinhos com itens sem alteração há pelo menos 1 dia. Os valores são estimados antes de eventuais descontos.</p>
-            <button type="button" onClick={() => api<{ carts: AbandonedCart[] }>("/api/staff/abandoned-carts").then((data) => setAbandonedCarts(data.carts)).catch((requestError) => setError(requestError.message))}>Atualizar lista</button>
+            <button type="button" onClick={() => loadAbandonedCarts().catch((requestError) => setError(requestError.message))}>Atualizar lista</button>
           </div>
-          {abandonedCarts.length ? abandonedCarts.map((cart) => <article className="abandoned-card" key={cart.customerId}>
-            <header><div><h2>{cart.name}</h2><span>Atualizado em {formatBrasiliaDateTime(cart.updatedAt)}</span></div><strong>{cart.subtotal == null ? "Preço indisponível" : money.format(cart.subtotal)}</strong></header>
-            <div className="abandoned-contact">
-              <span><b>Nome cadastral</b>{cart.legalName}</span>
-              <span><b>Documento</b>{formatDocument(cart.document)}</span>
-              {cart.customerCode && <span><b>Código do cliente</b>{cart.customerCode}</span>}
-              <span><b>Telefone</b><a href={`tel:+55${cart.phone}`}>{formatPhone(cart.phone)}</a></span>
-              <span><b>E-mail</b><a href={`mailto:${cart.email}`}>{cart.email}</a></span>
-              <span><b>Endereço</b>{[cart.addressLine, cart.addressNumber, cart.addressComplement, cart.neighborhood, cart.city, cart.state, cart.postalCode && formatPostalCode(cart.postalCode)].filter(Boolean).join(", ")}</span>
-            </div>
-            <div className="abandoned-items">{cart.items.map((item) => <div key={item.code}>
-              <img src={item.image} alt="" loading="lazy" />
-              <div><strong>{item.name}</strong><small>Cód. {item.code} · {item.quantity} unidades</small></div>
-              <b>{item.lineTotal == null ? "Sem preço" : money.format(item.lineTotal)}</b>
-            </div>)}</div>
-          </article>) : <div className="staff-empty">Nenhum carrinho abandonado no momento.</div>}
+          {!abandonedScopeConfigured && <div className="staff-alert warning">O administrador ainda não configurou seu código principal de televendas.</div>}
+          {abandonedCarts.length ? abandonedCarts.map((cart) => {
+            const expanded = expandedAbandonedCart === cart.customerId;
+            const days = abandonedDays(cart.updatedAt);
+            return <article className={`abandoned-card ${expanded ? "expanded" : ""}`} key={cart.customerId}>
+              <button
+                type="button"
+                className="abandoned-summary"
+                aria-expanded={expanded}
+                onClick={() => setExpandedAbandonedCart(expanded ? null : cart.customerId)}
+              >
+                <span><b>Cliente {cart.customerCode ?? "sem código"}</b><strong>{cart.name}</strong></span>
+                <span>{cart.subtotal == null ? "Preço indisponível" : money.format(cart.subtotal)}</span>
+                <span>Abandonado há {days} {days === 1 ? "dia" : "dias"}</span>
+                <ChevronDown aria-hidden="true" />
+              </button>
+              {expanded && <div className="abandoned-details">
+                <div className="abandoned-updated">Última alteração em {formatBrasiliaDateTime(cart.updatedAt)}</div>
+                <div className="abandoned-contact">
+                  <span><b>Nome cadastral</b>{cart.legalName}</span>
+                  <span><b>Documento</b>{formatDocument(cart.document)}</span>
+                  {cart.customerCode && <span><b>Código do cliente</b>{cart.customerCode}</span>}
+                  <span><b>Telefone</b><a href={`tel:+55${cart.phone}`}>{formatPhone(cart.phone)}</a></span>
+                  <span><b>E-mail</b><a href={`mailto:${cart.email}`}>{cart.email}</a></span>
+                  <span><b>Endereço</b>{[cart.addressLine, cart.addressNumber, cart.addressComplement, cart.neighborhood, cart.city, cart.state, cart.postalCode && formatPostalCode(cart.postalCode)].filter(Boolean).join(", ")}</span>
+                </div>
+                <div className="abandoned-items">{cart.items.map((item) => <div key={item.code}>
+                  <img src={item.image} alt="" loading="lazy" />
+                  <div><strong>{item.name}</strong><small>Cód. {item.code} · {item.quantity} unidades</small></div>
+                  <b>{item.lineTotal == null ? "Sem preço" : money.format(item.lineTotal)}</b>
+                </div>)}</div>
+              </div>}
+            </article>;
+          }) : abandonedScopeConfigured && <div className="staff-empty">Nenhum carrinho abandonado no momento.</div>}
         </section>}
         {tab === "customers" && (
           <section className="pending-customers">
@@ -1575,7 +1639,7 @@ export default function StaffPortal() {
               </label>
               <label>
                 Perfil
-                <select name="role" defaultValue="COMERCIAL">
+                <select name="role" value={newUserRole} onChange={(event) => setNewUserRole(event.target.value as StaffUser["role"])}>
                   <option value="COMERCIAL">Comercial</option>
                   <option value="MARKETING">Marketing</option>
                   <option value="TELEVENDAS">Televendas</option>
@@ -1583,19 +1647,38 @@ export default function StaffPortal() {
                   <option value="ADMIN">Administrador</option>
                 </select>
               </label>
+              {newUserRole === "TELEVENDAS" && <label>
+                Código principal de televendas
+                <input name="televendasCode" type="number" min="1" inputMode="numeric" required />
+                <small>Usado para identificar os códigos secundários e a carteira de clientes dessa vendedora.</small>
+              </label>}
               <button className="primary-button" disabled={loading}>
                 Criar usuário
               </button>
             </form>
             <div className="staff-user-list">
               {users.map((item) => (
-                <article key={item.id}>
+                <article key={item.id} className={item.role === "TELEVENDAS" ? "televendas-user-card" : ""}>
                   <span>{item.name.slice(0, 1).toUpperCase()}</span>
                   <div>
                     <strong>{item.name}</strong>
                     <small>{item.email}</small>
                   </div>
                   <b>{item.role}</b>
+                  {item.role === "TELEVENDAS" && <form onSubmit={(event) => updateTelevendasCode(event, item.id)}>
+                    <label>
+                      Código principal
+                      <input
+                        name="televendasCode"
+                        type="number"
+                        min="1"
+                        inputMode="numeric"
+                        defaultValue={item.televendasCode ?? ""}
+                        required
+                      />
+                    </label>
+                    <button type="submit" className="secondary-button" disabled={loading}>Salvar código</button>
+                  </form>}
                 </article>
               ))}
             </div>

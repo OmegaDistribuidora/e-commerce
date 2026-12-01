@@ -194,6 +194,7 @@ export type StaffUser = {
   name: string
   email: string
   role: 'ADMIN' | 'COMERCIAL' | 'MARKETING' | 'TELEVENDAS' | 'COBRANCA'
+  televendasCode?: number | null
   authProvider?: 'supabase' | 'legacy'
   active?: boolean
   createdAt?: string

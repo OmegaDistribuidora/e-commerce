@@ -12,7 +12,7 @@ import { purchaseMultiple } from './purchase-multiple.js'
 import { isForwardStage, queueOrderStage, startOrderEmailWorker } from './order-email.js'
 import { clearSessionCookie, clearStaffSessionCookie, createSession, getCookie, hashPassword, hashSessionToken, sessionCookie, staffSessionCookie, verifyPassword } from './auth.js'
 import { findCustomerInvitesByDocument, findSupabaseUserByEmail, inviteSupabaseUser, removeSupabaseUser, updateSupabaseUser, verifySupabaseAccessToken, supabaseAuthConfigured } from './supabase-auth.js'
-import { bannerSchema, bannersBulkSchema, cartQuantitySchema, couponSchema, customerConditionsSyncSchema, customerProfileSchema, customerUpdateSchema, digits, emailCheckSchema, institutionalPageSchema, loginSchema, lookupSchema, orderQuoteSchema, orderSchema, productStocksSyncSchema, productSyncSchema, regionPricesSyncSchema, staffCustomerApproveSchema, staffOrderLinkSchema, staffPasswordSchema, staffUserSchema, stockCheckSchema } from './validation.js'
+import { bannerSchema, bannersBulkSchema, cartQuantitySchema, couponSchema, customerConditionsSyncSchema, customerProfileSchema, customerUpdateSchema, digits, emailCheckSchema, institutionalPageSchema, loginSchema, lookupSchema, orderQuoteSchema, orderSchema, productStocksSyncSchema, productSyncSchema, regionPricesSyncSchema, staffCustomerApproveSchema, staffOrderLinkSchema, staffPasswordSchema, staffTelevendasCodeSchema, staffUserSchema, stockCheckSchema } from './validation.js'
 
 const app = express()
 app.set('trust proxy', 1)
@@ -59,7 +59,7 @@ app.use(async (request, _response, next) => {
           [authUser.id],
         ),
         pool.query(
-          `SELECT id, name, email, role
+          `SELECT id, name, email, role, televendas_code
            FROM staff_users
            WHERE supabase_user_id = $1 AND active = TRUE
            LIMIT 1`,
@@ -100,7 +100,7 @@ app.use(async (request, _response, next) => {
     const token = getCookie(request, 'omega_staff')
     if (!token) return next()
     const result = await pool.query(
-      `SELECT u.id, u.name, u.email, u.role
+      `SELECT u.id, u.name, u.email, u.role, u.televendas_code
        FROM staff_sessions s
        JOIN staff_users u ON u.id = s.staff_user_id
        WHERE s.token_hash = $1 AND s.expires_at > CURRENT_TIMESTAMP AND u.active = TRUE
@@ -155,7 +155,10 @@ function customerJson(customer) {
 }
 
 function staffJson(staff) {
-  return { id: Number(staff.id), name: staff.name, email: staff.email, role: staff.role }
+  return {
+    id: Number(staff.id), name: staff.name, email: staff.email, role: staff.role,
+    televendasCode: staff.televendas_code == null ? null : Number(staff.televendas_code),
+  }
 }
 
 function requireStaff(request, response, next) {
@@ -272,6 +275,72 @@ function omegaApiConfig() {
   const url = String(process.env.OMEGA_API_URL || '').trim().replace(/\/$/, '')
   const key = String(process.env.OMEGA_API_KEY || '').trim()
   return url && key ? { url, key } : null
+}
+
+async function queryOmegaDatabase(sql, params = [], maxRows = 25_000) {
+  const config = omegaApiConfig()
+  if (!config) throw new OmegaApiError('A consulta da carteira de clientes ainda não está configurada.', 503)
+  let response
+  try {
+    response = await fetch(`${config.url}/v1/query`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-API-Key': config.key,
+        'X-Client-Name': 'omega-ecommerce',
+      },
+      body: JSON.stringify({ sql, params, max_rows: maxRows }),
+      signal: AbortSignal.timeout(15_000),
+    })
+  } catch {
+    throw new OmegaApiError('Não foi possível consultar a carteira de clientes agora.', 503)
+  }
+  const text = await response.text()
+  let data = {}
+  try { data = text ? JSON.parse(text) : {} } catch { data = {} }
+  if (!response.ok || !Array.isArray(data.columns) || !Array.isArray(data.rows)) {
+    throw new OmegaApiError('Não foi possível consultar a carteira de clientes agora.', response.status >= 500 ? 503 : 502)
+  }
+  return data.rows.map((row) => Object.fromEntries(data.columns.map((column, index) => [column, row[index]])))
+}
+
+const televendasScopeCache = new Map()
+const televendasScopeCacheMs = 5 * 60 * 1000
+async function televendasScope(principalCode, { refresh = false } = {}) {
+  const code = Number(principalCode)
+  if (!Number.isSafeInteger(code) || code < 1) throw new RequestError('Informe um código principal de televendas válido.')
+  const cached = televendasScopeCache.get(code)
+  if (!refresh && cached?.expiresAt > Date.now()) return cached.value
+
+  const mappings = await queryOmegaDatabase(
+    `SELECT codusur_orig
+       FROM filial.tauxagregacodigo
+      WHERE codusur_princ = %s
+      ORDER BY codusur_orig`,
+    [code],
+    5_000,
+  )
+  if (!mappings.length) throw new RequestError('Código principal não encontrado na relação de televendas.', 404)
+  const sellerCodes = [...new Set([code, ...mappings.map((item) => Number(item.codusur_orig))]
+    .filter((item) => Number.isSafeInteger(item) && item > 0))]
+  const codeList = sellerCodes.join(',')
+  const customers = await queryOmegaDatabase(
+    `SELECT DISTINCT codcli
+       FROM filial.dcliente
+      WHERE codcli IS NOT NULL
+        AND (codusur1 IN (${codeList}) OR codusur2 IN (${codeList}))
+      ORDER BY codcli`,
+    [],
+    25_000,
+  )
+  const value = {
+    sellerCodes,
+    customerCodes: customers.map((item) => Number(item.codcli))
+      .filter((item) => Number.isSafeInteger(item) && item > 0),
+  }
+  if (televendasScopeCache.size >= 100) televendasScopeCache.delete(televendasScopeCache.keys().next().value)
+  televendasScopeCache.set(code, { value, expiresAt: Date.now() + televendasScopeCacheMs })
+  return value
 }
 
 async function fetchWinthorOrderStatuses(orderNumbers) {
@@ -1206,7 +1275,7 @@ app.post('/api/auth/link', authLinkLimiter, async (request, response, next) => {
   try {
     await client.query('BEGIN')
     const existingStaff = await client.query(
-      `SELECT id, name, email, role, supabase_user_id
+      `SELECT id, name, email, role, televendas_code, supabase_user_id
        FROM staff_users
        WHERE LOWER(email) = LOWER($1) AND active = TRUE
        LIMIT 1 FOR UPDATE`,
@@ -1504,7 +1573,7 @@ app.post('/api/staff/auth/login', async (request, response, next) => {
     const parsed = loginSchema.safeParse(request.body)
     if (!parsed.success) return response.status(400).json({ message: parsed.error.issues[0].message })
     const result = await pool.query(
-      `SELECT id, name, email, role, password_hash
+      `SELECT id, name, email, role, televendas_code, password_hash
        FROM staff_users WHERE LOWER(email) = LOWER($1) AND active = TRUE LIMIT 1`,
       [parsed.data.email],
     )
@@ -3313,8 +3382,21 @@ app.get('/api/staff/orders', requireCommercialAccess, async (_request, response,
   }
 })
 
-app.get('/api/staff/abandoned-carts', requireTelevendasAccess, async (_request, response, next) => {
+app.get('/api/staff/abandoned-carts', requireTelevendasAccess, async (request, response, next) => {
   try {
+    let customerCodes = null
+    if (request.staff.role === 'TELEVENDAS') {
+      if (request.staff.televendas_code == null) {
+        return response.json({ carts: [], minimumIdleMinutes: 1440, scopeConfigured: false })
+      }
+      const scope = await televendasScope(request.staff.televendas_code)
+      customerCodes = scope.customerCodes
+      if (!customerCodes.length) {
+        return response.json({ carts: [], minimumIdleMinutes: 1440, scopeConfigured: true })
+      }
+    }
+    const scopeFilter = customerCodes == null ? '' : 'AND c.external_id=ANY($1::integer[])'
+    const scopeParams = customerCodes == null ? [] : [customerCodes]
     const carts = await pool.query(
       `SELECT cc.customer_id,cc.updated_at,c.external_id,c.legal_name,c.trade_name,c.document,c.email,c.phone,
               c.postal_code,c.address_line,c.address_number,c.address_complement,c.neighborhood,c.city,c.state,
@@ -3322,10 +3404,11 @@ app.get('/api/staff/abandoned-carts', requireTelevendasAccess, async (_request, 
        FROM customer_carts cc JOIN customers c ON c.id=cc.customer_id
        LEFT JOIN customer_commercial_conditions ccc ON ccc.customer_id=c.id
        WHERE cc.updated_at<=CURRENT_TIMESTAMP-INTERVAL '1 day' AND c.active=TRUE
+         ${scopeFilter}
          AND EXISTS(SELECT 1 FROM customer_cart_items ci JOIN products p ON p.id=ci.product_id AND p.active=TRUE WHERE ci.customer_id=cc.customer_id)
-       ORDER BY cc.updated_at DESC LIMIT 100`,
+       ORDER BY cc.updated_at DESC LIMIT 100`, scopeParams,
     )
-    if (!carts.rows.length) return response.json({ carts: [], minimumIdleMinutes: 1440 })
+    if (!carts.rows.length) return response.json({ carts: [], minimumIdleMinutes: 1440, scopeConfigured: true })
     const ids = carts.rows.map((cart) => Number(cart.customer_id))
     const items = await pool.query(
       `SELECT ci.customer_id,ci.quantity,p.id,p.external_id,p.name,p.supplier_id,p.image_path,
@@ -3364,8 +3447,11 @@ app.get('/api/staff/abandoned-carts', requireTelevendasAccess, async (_request, 
         neighborhood: cart.neighborhood, city: cart.city, state: cart.state, updatedAt: cart.updated_at,
         items: cartItems, subtotal: pricesAvailable ? money2(subtotal) : null }
     }).filter((cart) => cart.items.length)
-    return response.json({ carts: output, minimumIdleMinutes: 1440 })
-  } catch (error) { return next(error) }
+    return response.json({ carts: output, minimumIdleMinutes: 1440, scopeConfigured: true })
+  } catch (error) {
+    if (error instanceof RequestError || error instanceof OmegaApiError) return response.status(error.status).json({ message: error.message })
+    return next(error)
+  }
 })
 
 app.put('/api/staff/orders/:id/winthor', requireCommercialAccess, async (request, response, next) => {
@@ -3421,7 +3507,7 @@ app.put('/api/staff/orders/:id/winthor', requireCommercialAccess, async (request
 app.get('/api/staff/users', requireAdmin, async (_request, response, next) => {
   try {
     const result = await pool.query(
-      'SELECT id, name, email, role, active, created_at FROM staff_users ORDER BY name',
+      'SELECT id, name, email, role, televendas_code, active, created_at FROM staff_users ORDER BY name',
     )
     return response.json({ users: result.rows.map((user) => ({
       ...staffJson(user), active: user.active, createdAt: user.created_at,
@@ -3447,16 +3533,42 @@ app.post('/api/staff/users', requireAdmin, async (request, response, next) => {
     if (authOwner) {
       return response.status(409).json({ message: 'Este e-mail já possui uma conta de autenticação e não pode ser usado na gestão.' })
     }
+    if (user.role === 'TELEVENDAS') await televendasScope(user.televendasCode, { refresh: true })
     const result = await pool.query(
-      `INSERT INTO staff_users (name, email, password_hash, role)
-       VALUES ($1,$2,$3,$4)
+      `INSERT INTO staff_users (name, email, password_hash, role, televendas_code)
+       VALUES ($1,$2,$3,$4,$5)
        ON CONFLICT (email) DO NOTHING
-       RETURNING id, name, email, role, active, created_at`,
-      [user.name, user.email, hashPassword(user.password), user.role],
+       RETURNING id, name, email, role, televendas_code, active, created_at`,
+      [user.name, user.email, hashPassword(user.password), user.role, user.role === 'TELEVENDAS' ? user.televendasCode : null],
     )
     if (!result.rows.length) return response.status(409).json({ message: 'Já existe um usuário com este e-mail.' })
     return response.status(201).json({ user: { ...staffJson(result.rows[0]), active: true, createdAt: result.rows[0].created_at } })
   } catch (error) {
+    return next(error)
+  }
+})
+
+app.put('/api/staff/users/:id/televendas-code', requireAdmin, async (request, response, next) => {
+  try {
+    const userId = Number(request.params.id)
+    if (!Number.isSafeInteger(userId) || userId < 1) return response.status(400).json({ message: 'Usuário inválido.' })
+    const parsed = staffTelevendasCodeSchema.safeParse(request.body)
+    if (!parsed.success) return response.status(400).json({ message: parsed.error.issues[0].message })
+    const scope = await televendasScope(parsed.data.televendasCode, { refresh: true })
+    const result = await pool.query(
+      `UPDATE staff_users
+          SET televendas_code=$2,updated_at=CURRENT_TIMESTAMP
+        WHERE id=$1 AND role='TELEVENDAS'
+        RETURNING id,name,email,role,televendas_code,active,created_at`,
+      [userId, parsed.data.televendasCode],
+    )
+    if (!result.rows.length) return response.status(404).json({ message: 'Usuário de televendas não encontrado.' })
+    return response.json({
+      user: { ...staffJson(result.rows[0]), active: result.rows[0].active, createdAt: result.rows[0].created_at },
+      sellerCodes: scope.sellerCodes,
+    })
+  } catch (error) {
+    if (error instanceof RequestError || error instanceof OmegaApiError) return response.status(error.status).json({ message: error.message })
     return next(error)
   }
 })
