@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft, CircleUserRound, Headset, ImageOff, LoaderCircle, LockKeyhole, LogOut,
   MapPin, Menu, Minus, Plus, Search, ShoppingCart, Warehouse, X, ZoomIn,
+  TableProperties,
 } from 'lucide-react'
 import { authenticatedFetch } from './api'
 import DepartmentDrawer from './DepartmentDrawer'
@@ -22,6 +23,7 @@ export default function ProductPage({ code }: { code: number }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [zoomed, setZoomed] = useState(false)
+  const [priceMatrixOpen, setPriceMatrixOpen] = useState(false)
   const [quantity, setQuantity] = useState(0)
   const [quantityDraft, setQuantityDraft] = useState('0')
   const [checkingStock, setCheckingStock] = useState(false)
@@ -157,7 +159,10 @@ export default function ProductPage({ code }: { code: number }) {
           <p className="product-detail-brand">{product.brand}</p>
           <ProductShare code={product.code} name={product.name} />
           {nextOffer && <div className="product-detail-campaign"><strong>{nextOffer.discountPercent.toLocaleString('pt-BR')}% de desconto</strong><span>A partir de {nextOffer.minQuantity} unidades{nextOffer.maxQuantity ? ` até ${nextOffer.maxQuantity}` : ''} · campanha #{nextOffer.campaignCode}</span></div>}
-          {customer && product.unitPrice !== null ? <div className="product-detail-price">{campaignPrice.discountPercent > 0 && <del>{unitMoney.format(product.unitPrice)}</del>}<strong>{unitMoney.format(campaignPrice.unitPrice ?? product.unitPrice)}</strong><span>por unidade{product.planPrices?.[0] ? ` · ${product.planPrices[0].label}` : ''}</span></div> : customer ? <p className="product-detail-unavailable">Preço indisponível para o seu cadastro. Fale com a equipe Ômega.</p> : <a className="product-detail-login" href="/conta"><LockKeyhole /> Entrar para ver preço</a>}{customer && product.planPrices && product.planPrices.length > 1 && <ul className="product-plan-prices">{product.planPrices.map((plan) => <li key={plan.code}><span>{plan.label}</span><strong>{unitMoney.format(plan.unitPrice)}</strong></li>)}</ul>}
+          {staffUser ? <>
+            {product.staffPricing?.minPrice != null && product.staffPricing.maxPrice != null ? <div className="product-detail-price staff-price-summary"><strong>{unitMoney.format(product.staffPricing.minPrice)}{product.staffPricing.minPrice !== product.staffPricing.maxPrice ? ` ~ ${unitMoney.format(product.staffPricing.maxPrice)}` : ''}</strong><span>faixa de preços por região e plano de pagamento</span></div> : <p className="product-detail-unavailable">Preço indisponível nas tabelas sincronizadas.</p>}
+            <button className="staff-price-table-button" type="button" onClick={() => setPriceMatrixOpen(true)}><TableProperties /> Ver preços por região e plano</button>
+          </> : customer && product.unitPrice !== null ? <div className="product-detail-price">{campaignPrice.discountPercent > 0 && <del>{unitMoney.format(product.unitPrice)}</del>}<strong>{unitMoney.format(campaignPrice.unitPrice ?? product.unitPrice)}</strong><span>por unidade{product.planPrices?.[0] ? ` · ${product.planPrices[0].label}` : ''}</span></div> : customer ? <p className="product-detail-unavailable">Preço indisponível para o seu cadastro. Fale com a equipe Ômega.</p> : <a className="product-detail-login" href="/conta"><LockKeyhole /> Entrar para ver preço</a>}{customer && product.planPrices && product.planPrices.length > 1 && <ul className="product-plan-prices">{product.planPrices.map((plan) => <li key={plan.code}><span>{plan.label}</span><strong>{unitMoney.format(plan.unitPrice)}</strong></li>)}</ul>}
           {customer?.canOrder && product.unitPrice !== null && (quantity > 0 ? <><div className="product-detail-quantity"><button disabled={checkingStock} onClick={() => updateCart(Math.max(0, quantity - product.salesMultiple))}><Minus /></button><label aria-label={`Quantidade de ${product.name}`}><input type="text" inputMode="numeric" disabled={checkingStock} value={quantityDraft} onChange={(event) => setQuantityDraft(event.target.value.replace(/\D/g, '').slice(0, 6))} onBlur={commitQuantity} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} /><span>unidades</span></label><button disabled={checkingStock} onClick={() => updateCart(quantity + product.salesMultiple)}><Plus /></button></div>{quantityError && <span className="field-error product-quantity-error">{quantityError}</span>}</> : <><button className="product-detail-add" disabled={checkingStock} onClick={() => updateCart(product.salesMultiple)}>{checkingStock ? <><LoaderCircle className="spin" /> Validando estoque</> : <><ShoppingCart /> Adicionar {product.salesMultiple} {product.salesMultiple === 1 ? 'unidade' : 'unidades'}</>}</button>{quantityError && <span className="field-error product-quantity-error">{quantityError}</span>}</>)}
           {staffUser && <section className="staff-product-stock"><header><Warehouse /><div><h2>Estoque por filial</h2><span>Informação exclusiva da gestão</span></div></header><div>{product.stocks?.map((stock) => <article key={stock.branch}><div><strong>Filial {stock.branch}</strong><small>{stock.branch === 1 ? 'Capital e região metropolitana' : 'Barbalha / Cariri'}</small></div>{stock.availableUnits == null ? <b className="stock-unavailable">Não sincronizado</b> : <><b>{stock.availableUnits.toLocaleString('pt-BR')} disponíveis</b><dl><span>Total <strong>{stock.totalUnits?.toLocaleString('pt-BR')}</strong></span><span>Reservado <strong>{stock.reservedUnits?.toLocaleString('pt-BR')}</strong></span><span>Bloqueado <strong>{stock.blockedUnits?.toLocaleString('pt-BR')}</strong></span></dl></>}<time>{stock.updatedAt ? `Atualizado em ${new Date(stock.updatedAt).toLocaleString('pt-BR')}` : 'Aguardando primeira sincronização'}</time></article>)}{!product.stocks?.length && <article><b className="stock-unavailable">Aguardando sincronização do estoque</b></article>}</div></section>}
           <div className="product-specifications">
@@ -175,6 +180,13 @@ export default function ProductPage({ code }: { code: number }) {
         </section>
       </div>
     </main>
+    {priceMatrixOpen && staffUser && <div className="staff-price-modal-backdrop" role="presentation" onMouseDown={() => setPriceMatrixOpen(false)}>
+      <section className="staff-price-modal" role="dialog" aria-modal="true" aria-labelledby="staff-price-title" onMouseDown={(event) => event.stopPropagation()}>
+        <header><div><span className="eyebrow">CONSULTA DE PREÇOS</span><h2 id="staff-price-title">Preços por região e plano</h2><p>{product.name}</p></div><button type="button" onClick={() => setPriceMatrixOpen(false)} aria-label="Fechar tabela de preços"><X /></button></header>
+        <div className="staff-price-modal-summary"><span>Menor preço <strong>{product.staffPricing?.minPrice == null ? '—' : unitMoney.format(product.staffPricing.minPrice)}</strong></span><span>Maior preço <strong>{product.staffPricing?.maxPrice == null ? '—' : unitMoney.format(product.staffPricing.maxPrice)}</strong></span>{product.staffPricing?.updatedAt && <time>Atualizado em {new Date(product.staffPricing.updatedAt).toLocaleString('pt-BR')}</time>}</div>
+        <div className="staff-price-table-wrap"><table><thead><tr><th>Região</th><th>Plano de pagamento</th><th>Tabela</th><th>Preço unitário</th></tr></thead><tbody>{product.staffPricing?.rows.map((row) => <tr key={`${row.region}-${row.planCode}-${row.priceTable}`}><td>Região {row.region}</td><td><strong>{row.planLabel}</strong><small>Cód. {row.planCode}</small></td><td>{row.priceTable}</td><td>{row.unitPrice == null ? <span className="price-missing">Indisponível</span> : <strong>{unitMoney.format(row.unitPrice)}</strong>}</td></tr>)}</tbody></table>{!product.staffPricing?.rows.length && <div className="staff-price-empty">Ainda não há preços sincronizados para este produto.</div>}</div>
+      </section>
+    </div>}
     {zoomed && product.image && <div className="product-zoom" onMouseDown={() => setZoomed(false)} role="dialog" aria-modal="true"><button onClick={() => setZoomed(false)} aria-label="Fechar"><X /></button><img src={product.image} alt={product.name} onMouseDown={(event) => event.stopPropagation()} /></div>}
   </div>
 }

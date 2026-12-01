@@ -762,6 +762,57 @@ function lowestPlanPrice(row, priceTables) {
   return prices.length ? Math.min(...prices) : null
 }
 
+async function staffProductPricing(database, productId) {
+  const [regionResult, planResult] = await Promise.all([
+    database.query(
+      `SELECT region,${PRICE_TABLES.map((table) => `price_${table}`).join(',')},updated_at
+       FROM region_prices WHERE product_id=$1 ORDER BY region`,
+      [productId],
+    ),
+    database.query(
+      `SELECT DISTINCT plan->>'code' AS code,plan->>'label' AS label,
+              (plan->>'priceTable')::integer AS price_table
+       FROM customer_commercial_conditions c
+       CROSS JOIN LATERAL jsonb_array_elements(c.payment_plans) plan
+       WHERE jsonb_typeof(c.payment_plans)='array'
+         AND plan ? 'code' AND plan ? 'priceTable'
+         AND (plan->>'priceTable')::integer BETWEEN 1 AND 7
+       ORDER BY label,code,price_table`,
+    ),
+  ])
+  const plans = planResult.rows.length
+    ? planResult.rows.map((plan) => ({
+        code: String(plan.code),
+        label: String(plan.label || `Plano ${plan.code}`),
+        priceTable: priceTableOf(plan.price_table),
+      }))
+    : PRICE_TABLES.map((table) => ({ code: `T${table}`, label: `Tabela ${table}`, priceTable: table }))
+  const rows = []
+  const allPrices = []
+  let updatedAt = null
+  for (const region of regionResult.rows) {
+    if (region.updated_at && (!updatedAt || new Date(region.updated_at) > new Date(updatedAt))) updatedAt = region.updated_at
+    for (const plan of plans) {
+      const value = Number(region[priceColumn(plan.priceTable)])
+      const unitPrice = value > 0 ? value : null
+      if (unitPrice !== null) allPrices.push(unitPrice)
+      rows.push({
+        region: Number(region.region),
+        planCode: plan.code,
+        planLabel: plan.label,
+        priceTable: plan.priceTable,
+        unitPrice,
+      })
+    }
+  }
+  return {
+    minPrice: allPrices.length ? Math.min(...allPrices) : null,
+    maxPrice: allPrices.length ? Math.max(...allPrices) : null,
+    updatedAt,
+    rows,
+  }
+}
+
 async function eligibleCartGifts(database, pricing, paidLines, customerExternalId, customerCity) {
   const ids = [...new Set(paidLines.map((line) => Number(line.product.id)))]
   if (!ids.length) return []
@@ -2540,6 +2591,15 @@ app.get('/api/products', async (request, response, next) => {
     params.push(priceTables.length ? pricing.region : -1)
     const regionParam = params.length
     const priceColumns = priceTables.map((table) => `, rp.${priceColumn(table)}`).join('')
+    const staffPriceColumns = request.staff ? ', staff_price.min_price AS staff_min_price, staff_price.max_price AS staff_max_price' : ''
+    const staffPriceJoin = request.staff
+      ? `LEFT JOIN LATERAL (
+           SELECT MIN(value.price) AS min_price,MAX(value.price) AS max_price
+           FROM region_prices staff_rp
+           CROSS JOIN LATERAL (VALUES ${PRICE_TABLES.map((table) => `(staff_rp.price_${table})`).join(',')}) value(price)
+           WHERE staff_rp.product_id=p.id AND value.price>0
+         ) staff_price ON TRUE`
+      : ''
     params.push(limit)
 
     const hasImage = `(p.image_hidden=FALSE AND (p.image_data IS NOT NULL OR p.image_path IS NOT NULL))`
@@ -2553,10 +2613,11 @@ app.get('/api/products', async (request, response, next) => {
               p.category, p.department_code, p.department, p.section_code, p.section, p.image_path,
               p.image_data IS NOT NULL AS image_uploaded, p.image_hidden, p.image_updated_at, p.ean,
               p.manufacturer_code, p.ncm_code,
-              p.price_date, p.orders_last_30_days${priceColumns}
+              p.price_date, p.orders_last_30_days${priceColumns}${staffPriceColumns}
        FROM products p
        LEFT JOIN site_featured_products fp ON fp.product_id = p.id
        LEFT JOIN region_prices rp ON rp.product_id = p.id AND rp.region = $${regionParam}
+       ${staffPriceJoin}
        WHERE ${conditions.join(' AND ')}
        ORDER BY ${request.query.featured === '1' ? 'fp.position' : orderBy}
        LIMIT $${params.length}`,
@@ -2599,6 +2660,9 @@ app.get('/api/products', async (request, response, next) => {
         priceDate: row.price_date,
         ordersLast30Days: Number(row.orders_last_30_days),
         campaignOffers: campaignOffers.get(Number(row.id)) || [],
+        ...(request.staff ? { staffPriceRange: row.staff_min_price == null ? null : {
+          min: Number(row.staff_min_price), max: Number(row.staff_max_price),
+        } } : {}),
       }}),
       sort,
       count: result.rows.length,
@@ -2765,15 +2829,19 @@ app.get('/api/products/:code', async (request, response, next) => {
       unitPrice = planPrices[0]?.unitPrice ?? null
     }
     let staffStocks = []
+    let staffPricing = null
     if (request.staff) {
-      const stocksResult = await pool.query(
-        `SELECT b.branch,ps.total_units,ps.reserved_units,ps.blocked_units,ps.available_units,ss.source_updated_at
-         FROM (VALUES (1),(3)) AS b(branch)
-         LEFT JOIN product_stocks ps ON ps.branch=b.branch AND ps.product_id=$1
-         LEFT JOIN stock_sync_state ss ON ss.branch=b.branch
-         ORDER BY b.branch`,
-        [row.id],
-      )
+      const [stocksResult, pricingResult] = await Promise.all([
+        pool.query(
+          `SELECT b.branch,ps.total_units,ps.reserved_units,ps.blocked_units,ps.available_units,ss.source_updated_at
+           FROM (VALUES (1),(3)) AS b(branch)
+           LEFT JOIN product_stocks ps ON ps.branch=b.branch AND ps.product_id=$1
+           LEFT JOIN stock_sync_state ss ON ss.branch=b.branch
+           ORDER BY b.branch`,
+          [row.id],
+        ),
+        staffProductPricing(pool, row.id),
+      ])
       staffStocks = stocksResult.rows.map((stock) => ({
         branch: Number(stock.branch),
         totalUnits: stock.total_units == null ? null : Number(stock.total_units),
@@ -2782,6 +2850,7 @@ app.get('/api/products/:code', async (request, response, next) => {
         availableUnits: stock.available_units == null ? null : Number(stock.available_units),
         updatedAt: stock.source_updated_at || null,
       }))
+      staffPricing = pricingResult
     }
     const campaignOffers = await activeCampaignOffers(pool, [Number(row.id)], request.customer?.external_id, request.customer?.city)
     return response.json({ product: {
@@ -2795,7 +2864,7 @@ app.get('/api/products/:code', async (request, response, next) => {
       image: productImageUrl(row), priceDate: row.price_date, ordersLast30Days: Number(row.orders_last_30_days || 0),
       ean: row.ean || '', manufacturerCode: row.manufacturer_code || '', ncm: row.ncm_code || '',
       campaignOffers: campaignOffers.get(Number(row.id)) || [],
-      ...(request.staff ? { stocks: staffStocks } : {}),
+      ...(request.staff ? { stocks: staffStocks, staffPricing } : {}),
     } })
   } catch (error) {
     return next(error)

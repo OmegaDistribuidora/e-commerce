@@ -27,6 +27,19 @@ export type Product = {
   ncm: string
   ean: string
   planPrices?: Array<{ code: string; label: string; unitPrice: number }>
+  staffPriceRange?: { min: number; max: number } | null
+  staffPricing?: {
+    minPrice: number | null
+    maxPrice: number | null
+    updatedAt: string | null
+    rows: Array<{
+      region: number
+      planCode: string
+      planLabel: string
+      priceTable: number
+      unitPrice: number | null
+    }>
+  }
   campaignOffers?: CampaignOffer[]
   stocks?: Array<{
     branch: 1 | 3

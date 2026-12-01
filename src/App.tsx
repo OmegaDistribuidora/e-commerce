@@ -1477,6 +1477,7 @@ function StorePage({
                   favorite={favoriteIds.has(product.id)}
                   quantity={cart.find((item) => item.id === product.id && !item.isGift)?.quantity ?? 0}
                   authenticated={Boolean(customer)}
+                  staff={Boolean(staffUser)}
                   canOrder={Boolean(customer?.canOrder)}
                   commercialBlocked={Boolean(customer?.commercialBlocked)}
                   checkingStock={stockCheckingIds.has(product.id)}
@@ -1783,6 +1784,7 @@ function StorePage({
                               ?.quantity ?? 0
                           }
                           authenticated={Boolean(customer)}
+                          staff={Boolean(staffUser)}
                           canOrder={Boolean(customer?.canOrder)}
                           commercialBlocked={Boolean(
                             customer?.commercialBlocked,
@@ -2477,6 +2479,7 @@ function ProductCard({
   favorite,
   quantity,
   authenticated,
+  staff = false,
   canOrder,
   commercialBlocked,
   checkingStock,
@@ -2493,6 +2496,7 @@ function ProductCard({
   favorite: boolean;
   quantity: number;
   authenticated: boolean;
+  staff?: boolean;
   canOrder: boolean;
   commercialBlocked: boolean;
   checkingStock: boolean;
@@ -2507,6 +2511,11 @@ function ProductCard({
   const nextOffer = [...(product.campaignOffers || [])].sort(
     (a, b) => b.discountPercent - a.discountPercent,
   )[0];
+  const staffPriceLabel = product.staffPriceRange
+    ? product.staffPriceRange.min === product.staffPriceRange.max
+      ? unitMoney.format(product.staffPriceRange.min)
+      : `${unitMoney.format(product.staffPriceRange.min)} ~ ${unitMoney.format(product.staffPriceRange.max)}`
+    : "Preço indisponível";
   return (
     <article className="product-card">
       <div className="product-image-wrap">
@@ -2570,7 +2579,11 @@ function ProductCard({
             </div>
           </div>
         )}
-        {authenticated && product.unitPrice === null ? (
+        {staff ? (
+          <a className="buy-button staff-price-range" href={`/produto/${product.code}`}>
+            {staffPriceLabel}
+          </a>
+        ) : authenticated && product.unitPrice === null ? (
           <button className="buy-button login-to-buy" disabled>
             Preço indisponível
           </button>

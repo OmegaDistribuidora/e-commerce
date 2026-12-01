@@ -276,6 +276,7 @@ CREATE TABLE IF NOT EXISTS region_prices (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (region, product_id)
 );
+CREATE INDEX IF NOT EXISTS idx_region_prices_product ON region_prices(product_id);
 
 -- Campanhas comerciais autorizadas para o canal do e-commerce. O sistema
 -- comercial continua sendo a fonte oficial e a sincronização é
