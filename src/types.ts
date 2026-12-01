@@ -180,7 +180,7 @@ export type StaffUser = {
   id: number
   name: string
   email: string
-  role: 'ADMIN' | 'COMERCIAL' | 'MARKETING' | 'TELEVENDAS'
+  role: 'ADMIN' | 'COMERCIAL' | 'MARKETING' | 'TELEVENDAS' | 'COBRANCA'
   authProvider?: 'supabase' | 'legacy'
   active?: boolean
   createdAt?: string

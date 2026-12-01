@@ -180,6 +180,15 @@ function requireCommercialAccess(request, response, next) {
   return next()
 }
 
+function requireCustomerAccess(request, response, next) {
+  if (request.authError) return response.status(401).json({ message: 'Sua sessão expirou. Entre novamente.' })
+  if (!request.staff) return response.status(401).json({ message: 'Entre na área de gestão para continuar.' })
+  if (!['ADMIN', 'COMERCIAL', 'COBRANCA'].includes(request.staff.role)) {
+    return response.status(403).json({ message: 'Este perfil não possui acesso aos clientes.' })
+  }
+  return next()
+}
+
 function requireMarketingAccess(request, response, next) {
   if (request.authError) return response.status(401).json({ message: 'Sua sessão expirou. Entre novamente.' })
   if (!request.staff) return response.status(401).json({ message: 'Entre na área de gestão para continuar.' })
@@ -3061,7 +3070,7 @@ app.post('/api/staff/orders/:id/cancel', requireCommercialAccess, async (request
   }
 })
 
-app.get('/api/staff/customers', requireCommercialAccess, async (request, response, next) => {
+app.get('/api/staff/customers', requireCustomerAccess, async (request, response, next) => {
   try {
     const status = request.query.status === 'approved' ? 'approved' : 'pending'
     const search = String(request.query.q || '').trim().slice(0, 120)
@@ -3100,7 +3109,7 @@ app.get('/api/staff/customers', requireCommercialAccess, async (request, respons
   }
 })
 
-app.post('/api/staff/customers/:id/link-preview', requireCommercialAccess, async (request, response, next) => {
+app.post('/api/staff/customers/:id/link-preview', requireCustomerAccess, async (request, response, next) => {
   try {
     const customerId = Number(request.params.id)
     if (!Number.isSafeInteger(customerId) || customerId < 1) {
@@ -3118,7 +3127,7 @@ app.post('/api/staff/customers/:id/link-preview', requireCommercialAccess, async
   }
 })
 
-app.post('/api/staff/customers', requireCommercialAccess, (_request, response) => response.status(410).json({
+app.post('/api/staff/customers', requireCustomerAccess, (_request, response) => response.status(410).json({
   message: 'Novos acessos devem ser iniciados pelo CPF/CNPJ na área do cliente e vinculados pela equipe após o cadastro comercial.',
 }))
 
@@ -3167,7 +3176,7 @@ app.delete('/api/staff/customers/:id', requireAdmin, async (request, response, n
   }
 })
 
-app.post('/api/staff/customers/:id/approve', requireCommercialAccess, async (request, response, next) => {
+app.post('/api/staff/customers/:id/approve', requireCustomerAccess, async (request, response, next) => {
   try {
     const customerId = Number(request.params.id)
     if (!Number.isSafeInteger(customerId) || customerId < 1) {

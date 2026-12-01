@@ -201,6 +201,8 @@ img { display: block; max-width: 100%; }
 .tone-crystal { filter: hue-rotate(145deg) saturate(.35) brightness(1.12); }
 .tone-orange { filter: hue-rotate(330deg) saturate(1.5); }
 .product-badge { position: absolute; top: 14px; left: 14px; background: #e8f2ff; color: #0961c6; padding: 6px 9px; border-radius: 5px; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; z-index: 2; }
+.product-featured-badge { position: absolute; top: 10px; left: 10px; z-index: 2; display: inline-flex; align-items: center; gap: 5px; color: var(--orange); font-size: 10px; font-weight: 850; letter-spacing: .02em; }
+.product-featured-badge svg { flex: 0 0 auto; }
 .product-badge.sale { background: #fff0e5; color: #dd5f00; }
 .favorite { position: absolute; top: 10px; right: 10px; border: 0; background: #fff; color: #7b8798; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; box-shadow: 0 4px 12px rgba(15,45,80,.1); z-index: 2; }
 .favorite:hover { color: #e25252; }

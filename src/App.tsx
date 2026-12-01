@@ -24,6 +24,7 @@ import {
   ShieldCheck,
   ShoppingCart,
   SlidersHorizontal,
+  Star,
   Store,
   Truck,
   Trash2,
@@ -94,6 +95,7 @@ function App() {
   return (
     <StorePage
       initialSupplierIds={[...new Set(supplierIds)]}
+      initialSupplierFilter={parameters.get("filtroFornecedor") || ""}
       initialSectionCodes={queryCodes(parameters.get("secoes"))}
       initialProductCodes={queryCodes(parameters.get("produtos"))}
       initialDepartment={parameters.get("departamento") || ""}
@@ -111,6 +113,7 @@ function App() {
 
 function StorePage({
   initialSupplierIds,
+  initialSupplierFilter,
   initialSectionCodes,
   initialProductCodes,
   initialDepartment,
@@ -122,6 +125,7 @@ function StorePage({
   initialBannerId,
 }: {
   initialSupplierIds: number[];
+  initialSupplierFilter: string;
   initialSectionCodes: number[];
   initialProductCodes: number[];
   initialDepartment: string;
@@ -140,7 +144,8 @@ function StorePage({
   const [productsError, setProductsError] = useState("");
   const [query, setQuery] = useState(initialQuery);
   const [supplierFilter, setSupplierFilter] = useState(
-    initialSupplierIds.length === 1 ? String(initialSupplierIds[0]) : "",
+    initialSupplierFilter ||
+      (initialSupplierIds.length === 1 ? String(initialSupplierIds[0]) : ""),
   );
   const [destinationSupplierIds, setDestinationSupplierIds] =
     useState(initialSupplierIds);
@@ -861,12 +866,33 @@ function StorePage({
     );
   }
 
+  function catalogUrl(filters: Record<string, string> = {}) {
+    const params = new URLSearchParams();
+    const search = query.trim();
+    if (search) params.set("busca", search);
+    Object.entries(filters).forEach(([key, value]) => {
+      if (value) params.set(key, value);
+    });
+    const suffix = params.toString();
+    return `${suffix ? `/?${suffix}` : "/"}#produtos`;
+  }
+
+  function clearCatalogRefinements() {
+    setSupplierFilter("");
+    setDepartmentFilter("");
+    setSectionFilter("");
+    setExpandedDepartment("");
+    clearDestinationFilters();
+    setCatalogMode("featured");
+    setVisibleCount(25);
+    window.history.replaceState({}, "", catalogUrl());
+  }
+
   function selectSupplier(value: string) {
     if (!value) {
-      clearFilters();
+      clearCatalogRefinements();
       return;
     }
-    setQuery("");
     setSupplierFilter(value);
     setDepartmentFilter("");
     setSectionFilter("");
@@ -874,11 +900,14 @@ function StorePage({
     clearDestinationFilters();
     setCatalogMode("featured");
     setVisibleCount(25);
-    window.history.replaceState({}, "", `/?fornecedor=${value}#produtos`);
+    window.history.replaceState(
+      {},
+      "",
+      catalogUrl({ filtroFornecedor: value }),
+    );
   }
 
   function selectDepartment(name: string) {
-    setQuery("");
     setSupplierFilter("");
     clearDestinationFilters();
     setCatalogMode("featured");
@@ -890,7 +919,7 @@ function StorePage({
     window.history.replaceState(
       {},
       "",
-      `/?departamento=${encodeURIComponent(name)}#produtos`,
+      catalogUrl({ departamento: name }),
     );
     window.setTimeout(
       () =>
@@ -903,7 +932,6 @@ function StorePage({
   }
 
   function selectSection(departmentName: string, sectionName: string) {
-    setQuery("");
     setSupplierFilter("");
     clearDestinationFilters();
     setCatalogMode("featured");
@@ -914,7 +942,7 @@ function StorePage({
     window.history.replaceState(
       {},
       "",
-      `/?departamento=${encodeURIComponent(departmentName)}&secao=${encodeURIComponent(sectionName)}#produtos`,
+      catalogUrl({ departamento: departmentName, secao: sectionName }),
     );
     window.setTimeout(
       () =>
@@ -1454,6 +1482,7 @@ function StorePage({
                   checkingStock={stockCheckingIds.has(product.id)}
                   campaignQuantities={campaignQuantities}
                   onInvalid={setToast}
+                  featured
                 />
               ))}
             </div>
@@ -1662,7 +1691,7 @@ function StorePage({
                   onChange={(event) =>
                     event.target.value
                       ? selectDepartment(event.target.value)
-                      : clearFilters()
+                      : clearCatalogRefinements()
                   }
                 >
                   <option value="">Todos os departamentos</option>
@@ -2440,6 +2469,7 @@ function CartQuantityField({
 function ProductCard({
   product,
   rank,
+  featured = false,
   addToCart,
   changeQuantity,
   setQuantity,
@@ -2455,6 +2485,7 @@ function ProductCard({
 }: {
   product: Product;
   rank?: number;
+  featured?: boolean;
   addToCart: (product: Product) => Promise<void>;
   changeQuantity: (id: number, delta: number) => Promise<boolean>;
   setQuantity: (id: number, quantity: number) => Promise<boolean>;
@@ -2479,6 +2510,11 @@ function ProductCard({
   return (
     <article className="product-card">
       <div className="product-image-wrap">
+        {featured && (
+          <span className="product-featured-badge">
+            <Star size={14} fill="currentColor" /> Em Destaque
+          </span>
+        )}
         {rank && rank <= 10 && (
           <span className="product-badge">#{rank} em vendas</span>
         )}

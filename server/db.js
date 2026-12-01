@@ -72,7 +72,7 @@ export async function initializeDatabase() {
   await pool.query('CREATE INDEX IF NOT EXISTS idx_customers_registration_status ON customers(registration_status, created_at DESC)')
   await pool.query('ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS supabase_user_id UUID')
   await pool.query('ALTER TABLE staff_users DROP CONSTRAINT IF EXISTS staff_users_role_check')
-  await pool.query("ALTER TABLE staff_users ADD CONSTRAINT staff_users_role_check CHECK (role IN ('ADMIN', 'COMERCIAL', 'MARKETING', 'TELEVENDAS'))")
+  await pool.query("ALTER TABLE staff_users ADD CONSTRAINT staff_users_role_check CHECK (role IN ('ADMIN', 'COMERCIAL', 'MARKETING', 'TELEVENDAS', 'COBRANCA'))")
   await pool.query(`CREATE TABLE IF NOT EXISTS order_email_outbox (
     id BIGSERIAL PRIMARY KEY,
     order_id BIGINT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,

@@ -222,6 +222,7 @@ export default function StaffPortal() {
         setUser(data.user);
         if (data.user.role === "MARKETING") setTab("photos");
         if (data.user.role === "TELEVENDAS") setTab("abandoned");
+        if (data.user.role === "COBRANCA") setTab("customers");
       })
       .catch(() => setUser(null))
       .finally(() => setReady(true));
@@ -233,6 +234,17 @@ export default function StaffPortal() {
       api<{ carts: AbandonedCart[] }>("/api/staff/abandoned-carts")
         .then((data) => setAbandonedCarts(data.carts))
         .catch((requestError) => setError(requestError.message));
+      return;
+    }
+    if (user.role === "COBRANCA") {
+      Promise.all([
+        api<{ customers: Customer[] }>(
+          "/api/staff/customers?status=pending",
+        ).then((data) => setPendingCustomers(data.customers)),
+        api<{ customers: Customer[] }>(
+          "/api/staff/customers?status=approved&recent=5",
+        ).then((data) => setApprovedCustomers(data.customers)),
+      ]).catch((requestError) => setError(requestError.message));
       return;
     }
     const requests: Promise<unknown>[] = [
@@ -284,7 +296,7 @@ export default function StaffPortal() {
   }, [user]);
 
   useEffect(() => {
-    if (!user || tab !== "customers" || !["ADMIN", "COMERCIAL"].includes(user.role)) return;
+    if (!user || tab !== "customers" || !["ADMIN", "COMERCIAL", "COBRANCA"].includes(user.role)) return;
     let cancelled = false;
     const query = customerSearch.trim();
     if (!query) {
@@ -365,7 +377,15 @@ export default function StaffPortal() {
           body: JSON.stringify({ email, password }),
         });
       }
-      setTab(data.user.role === "MARKETING" ? "photos" : data.user.role === "TELEVENDAS" ? "abandoned" : "orders");
+      setTab(
+        data.user.role === "MARKETING"
+          ? "photos"
+          : data.user.role === "TELEVENDAS"
+            ? "abandoned"
+            : data.user.role === "COBRANCA"
+              ? "customers"
+              : "orders",
+      );
       setUser(data.user);
     } catch (requestError) {
       setError(
@@ -977,7 +997,11 @@ export default function StaffPortal() {
               ? "Administrador"
               : user.role === "MARKETING"
                 ? "Marketing"
-                : user.role === "TELEVENDAS" ? "Televendas" : "Comercial"}
+                : user.role === "TELEVENDAS"
+                  ? "Televendas"
+                  : user.role === "COBRANCA"
+                    ? "Cobrança"
+                    : "Comercial"}
           </span>
         </div>
         <nav>
@@ -990,15 +1014,6 @@ export default function StaffPortal() {
                 <PackageCheck /> Pedidos
               </button>
               <button
-                className={tab === "customers" ? "active" : ""}
-                onClick={() => changeTab("customers")}
-              >
-                <UserCheck /> Clientes
-                {pendingCustomers.length > 0 && (
-                  <b className="nav-count">{pendingCustomers.length}</b>
-                )}
-              </button>
-              <button
                 className={tab === "coupons" ? "active" : ""}
                 onClick={() => changeTab("coupons")}
               >
@@ -1006,13 +1021,24 @@ export default function StaffPortal() {
               </button>
             </>
           )}
+          {['ADMIN', 'COMERCIAL', 'COBRANCA'].includes(user.role) && (
+            <button
+              className={tab === "customers" ? "active" : ""}
+              onClick={() => changeTab("customers")}
+            >
+              <UserCheck /> Clientes
+              {pendingCustomers.length > 0 && (
+                <b className="nav-count">{pendingCustomers.length}</b>
+              )}
+            </button>
+          )}
           {['ADMIN', 'TELEVENDAS'].includes(user.role) && (
             <button className={tab === "abandoned" ? "active" : ""} onClick={() => changeTab("abandoned")}>
               <ShoppingCart /> Carrinhos abandonados
               {abandonedCarts.length > 0 && <b className="nav-count">{abandonedCarts.length}</b>}
             </button>
           )}
-          {user.role !== "TELEVENDAS" && <>
+          {['ADMIN', 'COMERCIAL', 'MARKETING'].includes(user.role) && <>
           <button
             className={tab === "campaigns" ? "active" : ""}
             onClick={() => changeTab("campaigns")}
@@ -1049,12 +1075,14 @@ export default function StaffPortal() {
               <Users /> Usuários
             </button>
           )}
-          <button
-            className={tab === "settings" ? "active" : ""}
-            onClick={() => changeTab("settings")}
-          >
-            <KeyRound /> Configurações
-          </button>
+          {user.role !== "COBRANCA" && (
+            <button
+              className={tab === "settings" ? "active" : ""}
+              onClick={() => changeTab("settings")}
+            >
+              <KeyRound /> Configurações
+            </button>
+          )}
         </nav>
         <button className="staff-logout" onClick={logout}>
           <LogOut /> Sair
@@ -1551,6 +1579,7 @@ export default function StaffPortal() {
                   <option value="COMERCIAL">Comercial</option>
                   <option value="MARKETING">Marketing</option>
                   <option value="TELEVENDAS">Televendas</option>
+                  <option value="COBRANCA">Cobrança</option>
                   <option value="ADMIN">Administrador</option>
                 </select>
               </label>
