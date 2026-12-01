@@ -3758,15 +3758,15 @@ app.put('/api/staff/banners', requireMarketingAccess, async (request, response, 
         )
         if (!result.rows.length) throw new Error('Um dos banners editados não existe mais.')
       } else {
-        if (!image || !mobileImage) {
+        if (!image) {
           await client.query('ROLLBACK')
-          return response.status(400).json({ message: `Selecione as imagens para desktop e mobile do banner “${banner.title}”.` })
+          return response.status(400).json({ message: `Selecione a imagem para desktop do banner “${banner.title}”.` })
         }
         const inserted = await client.query(
           `INSERT INTO banners (title, alt_text, image_data, image_mime, mobile_image_data, mobile_image_mime, target_url, section_code,
              destination_type, destination_values, navigation_path, position, active, placement, starts_at, ends_at)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
-          [banner.title, banner.altText, image.data, image.mime, mobileImage.data, mobileImage.mime, bannerDestinationUrl(banner),
+          [banner.title, banner.altText, image.data, image.mime, mobileImage?.data ?? null, mobileImage?.mime ?? null, bannerDestinationUrl(banner),
             banner.destinationType === 'sections' ? banner.destinationValues[0] : null,
             banner.destinationType, postgresIntegerArray(banner.destinationValues), banner.navigationPath,
             banner.position, banner.active, banner.placement, banner.startsAt || null, banner.endsAt || null],
@@ -3841,12 +3841,12 @@ app.post('/api/staff/banners', requireMarketingAccess, async (request, response,
     try { mobileImage = decodeBannerImage(parsed.data.mobileImageDataUrl, parsed.data.placement === 'hero', 10) } catch (error) {
       return response.status(400).json({ message: `Imagem mobile: ${error.message}` })
     }
-    if (!image || !mobileImage) return response.status(400).json({ message: 'Selecione as imagens para desktop e mobile do novo banner.' })
+    if (!image) return response.status(400).json({ message: 'Selecione a imagem para desktop do novo banner.' })
     const result = await pool.query(
       `INSERT INTO banners (title, alt_text, image_data, image_mime, mobile_image_data, mobile_image_mime, target_url, section_code,
          destination_type, destination_values, navigation_path, position, active, placement, starts_at, ends_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
-      [parsed.data.title, parsed.data.altText, image.data, image.mime, mobileImage.data, mobileImage.mime, bannerDestinationUrl(parsed.data),
+      [parsed.data.title, parsed.data.altText, image.data, image.mime, mobileImage?.data ?? null, mobileImage?.mime ?? null, bannerDestinationUrl(parsed.data),
         parsed.data.destinationType === 'sections' ? parsed.data.destinationValues[0] : null,
         parsed.data.destinationType, postgresIntegerArray(parsed.data.destinationValues), parsed.data.navigationPath,
         parsed.data.position, parsed.data.active, parsed.data.placement,

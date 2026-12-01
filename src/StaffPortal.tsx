@@ -2346,14 +2346,13 @@ function BannerEditorModal({
             Imagem para mobile{" "}
             <small>
               {banner.id > 0
-                ? `Selecione apenas se quiser substituir a atual${banner.placement === "hero" ? " · GIF aceito" : ""} · proporção 2:1 · máximo 10 MB`
-                : `${banner.placement === "hero" ? "PNG, JPG, WEBP ou GIF" : "PNG, JPG ou WEBP"} · proporção 2:1 · máximo 10 MB`}
+                ? `Opcional · selecione apenas se quiser substituir a atual${banner.placement === "hero" ? " · GIF aceito" : ""} · proporção 2:1 · máximo 10 MB`
+                : `Opcional · ${banner.placement === "hero" ? "PNG, JPG, WEBP ou GIF" : "PNG, JPG ou WEBP"} · proporção 2:1 · máximo 10 MB · sem esta imagem, será usada a versão desktop`}
             </small>
             <input
               type="file"
               accept={banner.placement === "hero" ? "image/png,image/jpeg,image/webp,image/gif" : "image/png,image/jpeg,image/webp"}
               onChange={(event) => onMobileImage(event.target.files?.[0])}
-              required={banner.id < 0 && !banner.mobileImageDataUrl}
             />
           </label>
           <label className="staff-check">
