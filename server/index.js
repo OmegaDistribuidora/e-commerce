@@ -305,7 +305,7 @@ async function queryOmegaDatabase(sql, params = [], maxRows = 25_000) {
 }
 
 const televendasScopeCache = new Map()
-const televendasScopeCacheMs = 5 * 60 * 1000
+const televendasScopeCacheMs = 24 * 60 * 60 * 1000
 async function televendasScope(principalCode, { refresh = false } = {}) {
   const code = Number(principalCode)
   if (!Number.isSafeInteger(code) || code < 1) throw new RequestError('Informe um código principal de televendas válido.')
