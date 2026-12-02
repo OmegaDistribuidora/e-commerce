@@ -147,8 +147,11 @@ export async function initializeDatabase() {
   await pool.query('ALTER TABLE customer_commercial_conditions ADD COLUMN IF NOT EXISTS invoice_branch INTEGER')
   await pool.query('ALTER TABLE customer_commercial_conditions ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE')
   await pool.query('ALTER TABLE customer_commercial_conditions ADD COLUMN IF NOT EXISTS is_contribution_exempt BOOLEAN NOT NULL DEFAULT FALSE')
-  // Cobrancas permitidas ao cliente no e-commerce (BK/DH) e os planos de cada uma.
-  await pool.query("ALTER TABLE customer_commercial_conditions ADD COLUMN IF NOT EXISTS charging_options JSONB NOT NULL DEFAULT '[]'::jsonb")
+  // Forma de pagamento escolhida no pedido e preco de tabela de cada item (envio ao WinThor).
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS charging_code VARCHAR(10)')
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS charging_label VARCHAR(60)')
+  await pool.query('ALTER TABLE order_items ADD COLUMN IF NOT EXISTS table_unit_price NUMERIC(14,6)')
+  await pool.query('ALTER TABLE order_items ADD COLUMN IF NOT EXISTS tax_increase_percent NUMERIC(9,4)')
   await pool.query('ALTER TABLE customer_commercial_conditions ADD COLUMN IF NOT EXISTS allow_sales_multiple BOOLEAN NOT NULL DEFAULT TRUE')
   await pool.query("ALTER TABLE customer_commercial_conditions ADD COLUMN IF NOT EXISTS restricted_supplier_ids INTEGER[] NOT NULL DEFAULT '{}'")
   if (process.env.DATABASE_URL) {

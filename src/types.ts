@@ -292,6 +292,8 @@ export type Order = {
   enteredBy: string
   paymentPlan: string
   paymentPlanLabel?: string
+  chargingCode?: string
+  chargingLabel?: string
   total: number
   coupon?: null | { code: string; description: string; discountAmount: number }
   notes: string

@@ -350,7 +350,7 @@ export default function OrdersPage() {
                           <div className="customer-order-meta">
                             <span>
                               <small>Pagamento</small>
-                              <strong>{paymentLabel(order.paymentPlan)}</strong>
+                              <strong>{[order.chargingLabel, paymentLabel(order.paymentPlan)].filter(Boolean).join(" · ")}</strong>
                             </span>
                             <span>
                               <small>Itens</small>

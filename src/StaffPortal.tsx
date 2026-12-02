@@ -1856,7 +1856,7 @@ function StaffOrderCard({
         </p>
         <p>
           <b>Pagamento</b>
-          {paymentLabel(order.paymentPlan)}
+          {[order.chargingLabel, paymentLabel(order.paymentPlan)].filter(Boolean).join(" · ")}
           <br />
           <b>Status para o cliente</b>
           {orderStatusLabel(order.status)}

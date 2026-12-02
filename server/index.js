@@ -646,7 +646,7 @@ async function listOrders(whereClause = '', params = []) {
             o.winthor_status_label, o.winthor_status_checked_at,
             to_char(o.winthor_delivery_date, 'YYYY-MM-DD') AS winthor_delivery_date,
             o.winthor_released_at, o.winthor_invoiced_at,
-            o.winthor_entered_at, o.payment_plan, o.payment_plan_label, o.total, o.notes, o.created_at, o.updated_at,
+            o.winthor_entered_at, o.payment_plan, o.payment_plan_label, o.charging_code, o.charging_label, o.total, o.notes, o.created_at, o.updated_at,
             o.cancelled_at, o.cancelled_by,
             c.id AS customer_id, c.legal_name, c.trade_name, c.document, c.email, c.phone,
             su.name AS winthor_entered_by_name,
@@ -692,6 +692,8 @@ async function listOrders(whereClause = '', params = []) {
     enteredBy: order.winthor_entered_by_name || '',
     paymentPlan: order.payment_plan_label || order.payment_plan,
     paymentPlanLabel: order.payment_plan_label || '',
+    chargingCode: order.charging_code || '',
+    chargingLabel: order.charging_label || '',
     total: Number(order.total),
     coupon: order.coupon_code ? { code: order.coupon_code, description: order.coupon_description, discountAmount: Number(order.coupon_discount_amount) } : null,
     notes: order.notes || '',
@@ -828,6 +830,7 @@ async function customerPricing(database, customer) {
     code: String(plan.code),
     label: String(plan.label),
     priceTable: priceTableOf(plan.priceTable),
+    days: Number.isFinite(Number(plan.days)) && plan.days !== null && plan.days !== undefined ? Number(plan.days) : null,
   }))
   const region = row?.price_region != null ? Number(row.price_region) : null
   const restrictedSupplierIds = (Array.isArray(row?.restricted_supplier_ids) ? row.restricted_supplier_ids : [])
@@ -839,6 +842,13 @@ async function customerPricing(database, customer) {
     isBlocked: Boolean(row?.is_blocked), isContributionExempt: Boolean(row?.is_contribution_exempt),
     allowSalesMultiple: row?.allow_sales_multiple !== false, plans,
     priceTables: [...new Set(plans.map((plan) => plan.priceTable))], restrictedSupplierIds }
+}
+
+// A cobranca enviada ao WinThor sai do plano: a vista (prazo 0) e Dinheiro; a prazo e Boleto.
+// Sem o prazo sincronizado (cargas antigas), usa o nome do plano.
+function chargingForPlan(plan) {
+  const cash = plan.days != null ? plan.days === 0 : /VISTA/i.test(String(plan.label))
+  return cash ? { code: 'DH', label: 'Dinheiro' } : { code: 'BK', label: 'Boleto' }
 }
 
 // Menor preço positivo entre as tabelas dos planos liberados para o cliente.
@@ -998,6 +1008,9 @@ async function priceCartItems(database, pricing, plan, items, customerExternalId
       product,
       units,
       boxes: Math.max(1, Math.ceil(units / Number(product.units_per_box))),
+      // Preco de tabela da regiao/plano, sem o acrescimo dos clientes isentos: e o que o WinThor conhece.
+      tablePrice: Number(product.price),
+      taxIncreasePercent: pricing.isContributionExempt ? Number(product.tax_increase_percent || 0) : 0,
       baseUnitPrice,
       unitPrice,
       discountPercent,
@@ -2139,10 +2152,10 @@ app.post('/api/integrations/customers/conditions', async (request, response, nex
         `INSERT INTO customer_commercial_conditions
           (customer_id, credit_limit, open_titles_amount, open_orders_amount, price_region, stock_branch,
            invoice_branch, is_blocked, is_contribution_exempt, allow_sales_multiple,
-           restricted_supplier_ids, payment_plans, source_updated_at, charging_options)
+           restricted_supplier_ids, payment_plans, source_updated_at)
          SELECT id,$2::numeric,$5::numeric,$6::numeric,$7::int,$9::int,
                 $12::int,$10::boolean,$13::boolean,$11::boolean,
-                $8::integer[],$3::jsonb,$4::timestamptz,COALESCE($14::jsonb,'[]'::jsonb)
+                $8::integer[],$3::jsonb,$4::timestamptz
          FROM customers WHERE external_id=$1 AND active=TRUE
          ON CONFLICT (customer_id) DO UPDATE SET credit_limit=EXCLUDED.credit_limit,
            open_titles_amount=EXCLUDED.open_titles_amount, open_orders_amount=EXCLUDED.open_orders_amount,
@@ -2154,15 +2167,12 @@ app.post('/api/integrations/customers/conditions', async (request, response, nex
            allow_sales_multiple=EXCLUDED.allow_sales_multiple,
            restricted_supplier_ids=EXCLUDED.restricted_supplier_ids,
            payment_plans=EXCLUDED.payment_plans, source_updated_at=EXCLUDED.source_updated_at,
-           charging_options=CASE WHEN $14::jsonb IS NULL THEN customer_commercial_conditions.charging_options
-                                 ELSE EXCLUDED.charging_options END,
            updated_at=CURRENT_TIMESTAMP
          RETURNING customer_id`,
         [condition.externalId, condition.creditLimit, JSON.stringify(condition.paymentPlans), condition.sourceUpdatedAt || null,
           condition.openTitlesAmount, condition.openOrdersAmount, condition.priceRegion ?? null,
           postgresIntegerArray(condition.restrictedSupplierIds), condition.stockBranch ?? null, condition.isBlocked,
-          condition.allowSalesMultiple, condition.invoiceBranch ?? null, condition.isContributionExempt,
-          condition.chargingOptions ? JSON.stringify(condition.chargingOptions) : null],
+          condition.allowSalesMultiple, condition.invoiceBranch ?? null, condition.isContributionExempt],
       )
       updatedCount += result.rowCount
     }
@@ -4290,6 +4300,7 @@ app.post('/api/orders', async (request, response, next) => {
       await client.query('ROLLBACK')
       return response.status(400).json({ message: 'O plano de pagamento selecionado não está liberado para este cliente.' })
     }
+    const charging = chargingForPlan(selectedPlan)
     const priced = await priceCartItems(client, pricing, selectedPlan, parsed.data.items, request.customer.external_id, request.customer.city)
     const { subtotal, total, coupon } = await applyCoupon(client, parsed.data.couponCode, priced.lines, request.customer.id, { lock: true })
     const { lines } = priced
@@ -4317,15 +4328,19 @@ app.post('/api/orders', async (request, response, next) => {
     await validateOrderStock(client, pricing.stockBranch, lines)
 
     const orderResult = await client.query(
-      "INSERT INTO orders (customer_id, status, payment_plan, payment_plan_label, stock_branch, total, notes) VALUES ($1,'analysis',$2,$3,$4,$5,$6) RETURNING id, created_at",
-      [request.customer.id, parsed.data.paymentPlan, String(selectedPlan.label).slice(0, 160), pricing.stockBranch, total.toFixed(2), parsed.data.notes],
+      `INSERT INTO orders (customer_id, status, payment_plan, payment_plan_label, stock_branch, total, notes, charging_code, charging_label)
+       VALUES ($1,'analysis',$2,$3,$4,$5,$6,$7,$8) RETURNING id, created_at`,
+      [request.customer.id, parsed.data.paymentPlan, String(selectedPlan.label).slice(0, 160), pricing.stockBranch, total.toFixed(2), parsed.data.notes,
+        charging.code, charging.label],
     )
     const order = orderResult.rows[0]
     for (const line of lines) {
       await client.query(
-        `INSERT INTO order_items (order_id, product_id, boxes, units, units_per_box, unit_price, line_total, is_gift, campaign_code)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [order.id, line.product.id, line.boxes, line.units, line.product.units_per_box, line.unitPrice, line.lineTotal.toFixed(2), Boolean(line.isGift), line.campaignCode],
+        `INSERT INTO order_items (order_id, product_id, boxes, units, units_per_box, unit_price, line_total, is_gift, campaign_code,
+           table_unit_price, tax_increase_percent)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [order.id, line.product.id, line.boxes, line.units, line.product.units_per_box, line.unitPrice, line.lineTotal.toFixed(2), Boolean(line.isGift), line.campaignCode,
+          line.isGift ? null : line.tablePrice, line.isGift ? null : line.taxIncreasePercent],
       )
     }
     if (coupon) {
@@ -4350,6 +4365,7 @@ app.post('/api/orders', async (request, response, next) => {
         total,
         paymentPlan: parsed.data.paymentPlan,
         paymentPlanLabel: selectedPlan.label,
+        chargingLabel: charging.label,
         createdAt: order.created_at,
       },
     })
