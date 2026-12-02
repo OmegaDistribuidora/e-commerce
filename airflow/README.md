@@ -17,15 +17,16 @@ A DAG `ecommerce_produtos_precos` executa a cada minuto. Ela compara um retrato 
 
 1. lê somente produtos da `PCPRODUT` com `ENVIAECOMMERCE = 'S'`; este é o único critério de entrada no catálogo;
 2. lê os preços `PTABELA1` a `PTABELA7` da `PCTABPR` para as regiões em uso (1, 12 e a região de cada cliente aprovado);
-3. insere produtos novos;
-4. a API atualiza somente colunas cujo valor mudou (`IS DISTINCT FROM`);
-5. na reconciliação completa, inativa no e-commerce produtos que deixaram de ter `ENVIAECOMMERCE = 'S'`;
-6. preserva as fotos já cadastradas no e-commerce;
-7. registra os totais em `product_sync_runs`;
-8. atualiza código do fabricante, NCM, EAN, embalagem master e múltiplos de venda do cadastro geral e das filiais 1 e 3 (`PCPRODFILIAL.MULTIPLO`); o e-commerce aplica o múltiplo da filial de estoque do cliente, preservando a exigência de caixa fechada quando seu cadastro não permite múltiplos;
-9. atualiza os planos de pagamento liberados, o `LIMCRED`, os títulos em aberto (`PCPREST` sem `DTPAG`, sem cancelamento/estorno e sem cobranças que não são dívida) e os pedidos não faturados (`PCPEDC` nas posições L, M, B e P, exceto bonificação e transferência) dos clientes aprovados;
-10. sincroniza as restrições de fornecedor da `PCRESTRICAOVENDA` por praça e por cliente. O catálogo, a página do produto, o orçamento e o envio do pedido aplicam a mesma restrição no backend;
-11. conta, por produto, os pedidos distintos dos últimos 30 dias (`PCPEDI` × `PCPEDC`, todas as filiais, sem cancelados, bonificação e transferência). Todas as listagens da loja — catálogo, mais vendidos, departamentos, busca, banners e campanhas — ordenam os produtos por esse número.
+3. sincroniza, para Ceará e filiais fiscais 1 e 3, o `CODST` da `PCTABTRIB` e o `PERACRESCISMOPF` da `PCTRIBUT`; clientes com `PCCLIENT.IEENT = 'ISENTO'` recebem esse acréscimo sobre o preço de sua região e plano;
+4. insere produtos novos;
+5. a API atualiza somente colunas cujo valor mudou (`IS DISTINCT FROM`);
+6. na reconciliação completa, inativa no e-commerce produtos que deixaram de ter `ENVIAECOMMERCE = 'S'`;
+7. preserva as fotos já cadastradas no e-commerce;
+8. registra os totais em `product_sync_runs`;
+9. atualiza código do fabricante, NCM, EAN, embalagem master e múltiplos de venda do cadastro geral e das filiais 1 e 3 (`PCPRODFILIAL.MULTIPLO`); o e-commerce aplica o múltiplo da filial de estoque do cliente, preservando a exigência de caixa fechada quando seu cadastro não permite múltiplos;
+10. atualiza os planos de pagamento liberados, o `LIMCRED`, os títulos em aberto (`PCPREST` sem `DTPAG`, sem cancelamento/estorno e sem cobranças que não são dívida) e os pedidos não faturados (`PCPEDC` nas posições L, M, B e P, exceto bonificação e transferência) dos clientes aprovados;
+11. sincroniza as restrições de fornecedor da `PCRESTRICAOVENDA` por praça e por cliente. O catálogo, a página do produto, o orçamento e o envio do pedido aplicam a mesma restrição no backend;
+12. conta, por produto, os pedidos distintos dos últimos 30 dias (`PCPEDI` × `PCPEDC`, todas as filiais, sem cancelados, bonificação e transferência). Todas as listagens da loja — catálogo, mais vendidos, departamentos, busca, banners e campanhas — ordenam os produtos por esse número.
 
 As campanhas são gerenciadas no e-commerce por Administrador, Comercial ou Marketing. A área do cliente mostra somente campanhas vigentes com pelo menos um produto permitido. Restrições de cliente, cidade e fornecedor são reaplicadas no catálogo, na campanha, na cotação e no fechamento do pedido. A DAG não envia campanhas.
 
@@ -65,6 +66,9 @@ Cada cliente aprovado compra pelo preço da própria região e do plano de pagam
 - coluna de preço = `PCPLPAG.NUMPR` do plano (1 a 7 → `PTABELA1` a `PTABELA7`);
 - o e-commerce guarda uma linha por região e produto (`region_prices`), e não por cliente, e só grava preços que mudaram;
 - o catálogo e a página do produto mostram o menor preço positivo entre as tabelas dos planos liberados;
+- para `IEENT = 'ISENTO'`, o backend aplica `PERACRESCISMOPF` conforme o `CODST` do produto, a `CODFILIALNF` do cliente e a UF de entrega; a regra é reaplicada no catálogo, favoritos, carrinho, orçamento e fechamento;
+- quando `CODFILIALNF` não está preenchida, a filial fiscal usa, em ordem, `CODFILIALESTOQUE`, a filial do representante e a filial do pedido mais recente; sem uma filial 1 ou 3 determinável, o preço do isento permanece indisponível;
+- se a combinação tributária de um cliente isento ainda não estiver sincronizada, o preço fica indisponível em vez de usar um valor sem acréscimo;
 - o checkout recalcula no backend os preços e o total para o plano escolhido;
 - cadastros pendentes ou ainda sem região e planos sincronizados não veem preços e não podem finalizar pedidos;
 - produtos sem preço positivo na região e nas tabelas liberadas aparecem como indisponíveis para o cliente.

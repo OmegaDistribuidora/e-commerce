@@ -99,6 +99,21 @@ WHERE t.numregiao IN ({regions})
   AND NVL(UPPER(TRIM(p.enviaecommerce)), 'N') = 'S'
 """
 
+# Acréscimo aplicável aos clientes cujo IEENT é ISENTO. O preço depende do
+# produto, da filial emissora da nota e da UF de entrega.
+TAX_ADJUSTMENT_QUERY = """
+SELECT t.codprod, t.codfilialnf, UPPER(TRIM(t.ufdestino)), t.codst,
+       NVL(r.peracrescismopf, 0)
+FROM pctabtrib t
+JOIN pcprodut p ON p.codprod = t.codprod
+LEFT JOIN pctribut r ON r.codst = t.codst
+WHERE UPPER(TRIM(t.ufdestino)) IN ({states})
+  AND t.codfilialnf IN ({branches})
+  AND p.codprod > 0
+  AND NVL(UPPER(TRIM(p.enviaecommerce)), 'N') = 'S'
+ORDER BY t.codprod, t.codfilialnf, t.ufdestino
+"""
+
 STATE_DIR = Path(os.getenv('ECOMMERCE_SYNC_STATE_DIR', str(Path(__file__).resolve().parent.parent / '.sync-state')))
 
 
@@ -273,6 +288,7 @@ def main(mode: str = 'full') -> None:
     token = required("ECOMMERCE_PRODUCT_SYNC_TOKEN")
     customer_regions = sync_customer_conditions(dsn, token)
     sync_region_prices(dsn, token, set(DEFAULT_PRICE_REGIONS) | customer_regions, mode=mode)
+    sync_tax_adjustments(dsn, token, mode=mode)
     if full:
         write_state('schedule', {'lastFull': datetime.now().astimezone().isoformat()})
 
@@ -336,6 +352,76 @@ def sync_region_prices(dsn, token: str, regions: set[int], mode: str = 'full') -
     )
 
 
+def sync_tax_adjustments(dsn, token: str, mode: str = 'full') -> None:
+    branches = (1, 3)
+    states = ('CE',)
+    state_binds = ",".join(f":s{index}" for index in range(len(states)))
+    branch_binds = ",".join(f":b{index}" for index in range(len(branches)))
+    params = {
+        **{f"s{index}": state for index, state in enumerate(states)},
+        **{f"b{index}": branch for index, branch in enumerate(branches)},
+    }
+    with oracledb.connect(
+        user=required("ORACLE_FILIAL_USER"),
+        password=required("ORACLE_FILIAL_PASSWORD"),
+        dsn=dsn,
+    ) as connection:
+        with connection.cursor() as cursor:
+            cursor.arraysize = 5000
+            cursor.execute(
+                TAX_ADJUSTMENT_QUERY.format(states=state_binds, branches=branch_binds),
+                params,
+            )
+            source_rows = cursor.fetchall()
+
+    by_key = {}
+    for code, branch, state, tax_code, percentage in source_rows:
+        row = [int(code), int(number(branch)), text(state).upper(), int(number(tax_code)), round(number(percentage), 4)]
+        key = (row[0], row[1], row[2])
+        previous = by_key.get(key)
+        if previous is not None and previous[3:] != row[3:]:
+            raise RuntimeError(
+                f"Tributacao conflitante para produto={row[0]}, filial={row[1]}, UF={row[2]}: "
+                f"CODST/percentuais {previous[3:]} e {row[3:]}"
+            )
+        by_key[key] = row
+    rows = list(by_key.values())
+    minimum = max(1, int(os.getenv('PRODUCT_SYNC_MIN_COUNT', '100')))
+    if len(rows) < minimum:
+        raise RuntimeError(f'Carga tributaria incompleta: retornou {len(rows)} linhas; minimo de seguranca e {minimum}.')
+
+    current_state = {f'{row[0]}:{row[1]}:{row[2]}': row_hash(row) for row in rows}
+    previous_state = read_state('tax-adjustments')
+    changed_rows = rows if mode == 'full' else [
+        row for row in rows
+        if previous_state.get(f'{row[0]}:{row[1]}:{row[2]}') != current_state[f'{row[0]}:{row[1]}:{row[2]}']
+    ]
+    if not changed_rows and mode != 'full':
+        print(f'Ajustes tributarios ({mode}): {len(rows)} conferidos, nenhuma alteracao enviada.')
+        return
+
+    response = requests.post(
+        f"{required('ECOMMERCE_API_URL').rstrip('/')}/api/integrations/tax-adjustments/sync",
+        json={
+            "mode": mode,
+            "branches": list(branches),
+            "states": list(states),
+            "sourceUpdatedAt": datetime.now().astimezone().isoformat(),
+            "adjustments": changed_rows,
+        },
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=(15, 180),
+    )
+    if not response.ok:
+        raise RuntimeError(f"Ajustes tributarios: API respondeu HTTP {response.status_code}: {response.text[:500]}")
+    result = response.json()
+    write_state('tax-adjustments', current_state)
+    print(
+        f"Ajustes tributarios ({mode}): fonte={len(rows)}, enviados={len(changed_rows)}, "
+        f"alterados={result.get('changedCount')}, removidos={result.get('removedCount')}"
+    )
+
+
 def sync_customer_conditions(dsn, token: str) -> set[int]:
     customer_response = requests.get(
         f"{required('ECOMMERCE_API_URL').rstrip('/')}/api/integrations/customers",
@@ -394,7 +480,16 @@ def sync_customer_conditions(dsn, token: str) -> set[int]:
                                c.cgcent, c.cliente, c.fantasia, c.email, c.emailnfe,
                                c.telent, c.telcom, c.telcob, c.cepent, c.enderent,
                                c.numeroent, c.complementoent, c.bairroent, c.municent,
-                               c.estent, c.codrede
+                               c.estent, c.codrede,
+                               COALESCE(
+                                 CASE WHEN TRIM(TO_CHAR(c.codfilialnf)) IN ('1','3') THEN TRIM(TO_CHAR(c.codfilialnf)) END,
+                                 CASE WHEN TRIM(TO_CHAR(c.codfilialestoque)) IN ('1','3') THEN TRIM(TO_CHAR(c.codfilialestoque)) END,
+                                 CASE WHEN TRIM(TO_CHAR(u.codfilial)) IN ('1','3') THEN TRIM(TO_CHAR(u.codfilial)) END,
+                                 (SELECT MAX(TRIM(TO_CHAR(ped.codfilial))) KEEP (DENSE_RANK LAST ORDER BY ped.data, ped.numped)
+                                    FROM pcpedc ped
+                                   WHERE ped.codcli=c.codcli AND ped.codfilial IN ('1','3'))
+                               ) AS filial_nf,
+                               CASE WHEN UPPER(TRIM(c.ieent)) = 'ISENTO' THEN 1 ELSE 0 END AS isento_contribuicao
                         FROM pcclient c
                         LEFT JOIN pcpraca pr ON pr.codpraca = c.codpraca
                         LEFT JOIN pcusuari u ON u.codusur = c.codusur1
@@ -471,7 +566,7 @@ def sync_customer_conditions(dsn, token: str) -> set[int]:
         (code, credit_limit, primary_plan, price_region, plaza_code, stock_branch, is_blocked, allow_sales_multiple,
          document, legal_name, trade_name, email, email_nfe, phone_delivery, phone_commercial,
          phone_billing, postal_code, address_line, address_number, address_complement,
-         neighborhood, city, state, network_code) = row
+         neighborhood, city, state, network_code, invoice_branch, is_contribution_exempt) = row
         # PCPLPAGCLI define os planos do cliente; sem linhas nela, vale o plano do PCCLIENT.
         allowed_codes = customer_plans.get(int(code)) or ([int(primary_plan)] if primary_plan is not None else [])
         unique_codes = sorted(
@@ -505,7 +600,9 @@ def sync_customer_conditions(dsn, token: str) -> set[int]:
             "openOrdersAmount": round(max(0.0, open_orders.get(int(code), 0.0)), 2),
             "priceRegion": region,
             "stockBranch": int(stock_branch) if stock_branch is not None and int(stock_branch) in (1, 3) else None,
+            "invoiceBranch": int(invoice_branch) if invoice_branch is not None and int(invoice_branch) in (1, 3) else None,
             "isBlocked": bool(is_blocked),
+            "isContributionExempt": bool(is_contribution_exempt),
             "allowSalesMultiple": bool(allow_sales_multiple),
             "restrictedSupplierIds": sorted(restricted_suppliers),
             "paymentPlans": [

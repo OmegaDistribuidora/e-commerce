@@ -82,7 +82,7 @@ A conta inicial é criada apenas quando ainda não existe. Depois, o Administrad
 
 ### Sincronização WinThor
 
-A DAG versionada em `airflow/dags/dag_ecommerce_produtos.py` executa a cada minuto e sincroniza produtos com `PCPRODUT.ENVIAECOMMERCE = 'S'`, hierarquia Departamento → Seção, preços por região e plano, condições comerciais, bloqueio de compra do `PCCLIENT`, compromissos de crédito e restrições de fornecedor da `PCRESTRICAOVENDA` por praça/cliente. As execuções rápidas enviam somente produtos e preços alterados; a cada seis minutos ocorre uma reconciliação completa que também remove os registros ausentes. Os dados são enviados à API HTTPS protegida por `PRODUCT_SYNC_TOKEN`; o PostgreSQL permanece privado no Railway. Consulte `airflow/README.md` para implantação, Connections e validação operacional.
+A DAG versionada em `airflow/dags/dag_ecommerce_produtos.py` executa a cada minuto e sincroniza produtos com `PCPRODUT.ENVIAECOMMERCE = 'S'`, hierarquia Departamento → Seção, preços por região e plano, condições comerciais, acréscimos tributários para clientes isentos, bloqueio de compra do `PCCLIENT`, compromissos de crédito e restrições de fornecedor da `PCRESTRICAOVENDA` por praça/cliente. As execuções rápidas enviam somente produtos, preços e condições alterados; a cada seis minutos ocorre uma reconciliação completa que também remove os registros ausentes. Os dados são enviados à API HTTPS protegida por `PRODUCT_SYNC_TOKEN`; o PostgreSQL permanece privado no Railway. Consulte `airflow/README.md` para implantação, Connections e validação operacional.
 
 As campanhas de desconto são criadas na área de gestão pelos perfis Administrador, Comercial e Marketing. Podem incluir produtos, seções ou fornecedores, desconto percentual, valor fixo ou “compre X, leve Y”, mínimos em unidades somadas ou caixas completas e público por cliente/cidade. O backend valida novamente período, público, itens e valores ao cotar e fechar o pedido. As campanhas antigas sincronizadas permanecem guardadas, mas não aparecem nem aplicam descontos. O sincronizador de produtos atualiza os vínculos das campanhas quando o catálogo muda.
 
@@ -113,6 +113,7 @@ Validação local isolada (sem carregar `.env`, sem usar o banco de produção):
 - Entram somente planos ativos em `PCPLPAG` e que não sejam de bonificação/troca (`TIPOPRAZO <> 'B'`).
 - `PCPLPAG.NUMPR` seleciona a coluna `PCTABPR.PTABELA1` a `PTABELA7`.
 - Catálogo e página do produto mostram o menor preço positivo entre os planos liberados. O checkout recalcula o pedido no backend para o plano escolhido.
+- Para clientes com `PCCLIENT.IEENT = 'ISENTO'`, o backend acrescenta ao preço o `PERACRESCISMOPF` ligado ao `CODST` do produto, considerando a filial fiscal do cliente e a UF de entrega.
 - Cliente ainda não aprovado ou sem condições comerciais sincronizadas não recebe preço e não pode finalizar pedidos.
 - Cliente com `PCCLIENT.BLOQUEIO` diferente de `N` não pode cotar nem finalizar pedidos; a API revalida o bloqueio independentemente da interface.
 - Crédito disponível = `LIMCRED` − títulos em aberto − pedidos não faturados no WinThor − pedidos do e-commerce ainda não considerados pela última leitura do WinThor.
