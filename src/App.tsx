@@ -702,6 +702,10 @@ function StorePage({
   }
 
   async function addToCart(product: Product) {
+    if (staffUser) {
+      setToast("Usuários da gestão podem consultar produtos e ofertas, mas não realizam pedidos.");
+      return;
+    }
     if (!customer || product.unitPrice === null) {
       window.location.href = "/conta";
       return;
@@ -1241,20 +1245,20 @@ function StorePage({
               <span>Sair</span>
             </button>
           )}
-          <button
-            className="cart-button"
-            onClick={() => setCartOpen(true)}
-            aria-label={`Abrir carrinho com ${cartCount} ${cartCount === 1 ? "item" : "itens"}`}
-          >
-            <span className="cart-icon">
-              <ShoppingCart />
-              {cartCount > 0 && <b>{cartCount}</b>}
-            </span>
-            <span>
-              <small>Meu carrinho</small>
-              <strong>{money.format(cartTotal)}</strong>
-            </span>
-          </button>
+          {!staffUser && <button
+              className="cart-button"
+              onClick={() => setCartOpen(true)}
+              aria-label={`Abrir carrinho com ${cartCount} ${cartCount === 1 ? "item" : "itens"}`}
+            >
+              <span className="cart-icon">
+                <ShoppingCart />
+                {cartCount > 0 && <b>{cartCount}</b>}
+              </span>
+              <span>
+                <small>Meu carrinho</small>
+                <strong>{money.format(cartTotal)}</strong>
+              </span>
+            </button>}
         </div>
         <nav className="main-nav" aria-label="Departamentos e seções">
           <div className="container nav-inner department-nav">
@@ -2074,7 +2078,7 @@ function StorePage({
         </div>
       )}
 
-      {cartOpen && (
+      {cartOpen && !staffUser && (
         <div className="overlay" onMouseDown={() => setCartOpen(false)}>
           <aside
             className="side-panel cart-panel"
@@ -2224,7 +2228,7 @@ function StorePage({
         </div>
       )}
 
-      {checkoutOpen && customer && commercialConditions && (
+      {checkoutOpen && !staffUser && customer && commercialConditions && (
         <div
           className="overlay modal-overlay"
           onMouseDown={() => setCheckoutOpen(false)}

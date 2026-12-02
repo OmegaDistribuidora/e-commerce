@@ -201,6 +201,12 @@ function requireMarketingAccess(request, response, next) {
   return next()
 }
 
+function rejectStaffPurchase(request, response) {
+  if (!request.staff) return false
+  response.status(403).json({ message: 'Usuários da gestão podem consultar o catálogo e as ofertas, mas não podem adicionar itens ao carrinho ou realizar pedidos.' })
+  return true
+}
+
 function requireTelevendasAccess(request, response, next) {
   if (request.authError) return response.status(401).json({ message: 'Sua sessão expirou. Entre novamente.' })
   if (!request.staff) return response.status(401).json({ message: 'Entre na área de gestão para continuar.' })
@@ -1122,7 +1128,7 @@ async function validateOrderStock(database, stockBranch, lines) {
   }
 }
 
-async function activeCampaignOffers(database, productIds, customerExternalId = null, customerCity = '') {
+async function activeCampaignOffers(database, productIds, customerExternalId = null, customerCity = '', includeAll = false) {
   const ids = [...new Set(productIds.map(Number).filter((value) => Number.isSafeInteger(value) && value > 0))]
   if (!ids.length) return new Map()
   const placeholders = ids.map((_, index) => `$${index + 2}`).join(',')
@@ -1135,10 +1141,10 @@ async function activeCampaignOffers(database, productIds, customerExternalId = n
      WHERE dc.origin='ecommerce' AND dc.rule_type='percent' AND dc.threshold_basis='units'
        AND dc.active=TRUE AND dc.starts_on<=$1::date AND dc.ends_on>=$1::date
        AND dcp.product_id IN (${placeholders})
-       AND (dc.allowed_customer_ids='{}'::integer[] OR $${customerParam}::integer=ANY(dc.allowed_customer_ids))
-       AND (dc.allowed_cities='{}'::text[] OR $${customerParam + 1}::text=ANY(dc.allowed_cities))
+       AND ($${customerParam + 2}::boolean OR dc.allowed_customer_ids='{}'::integer[] OR $${customerParam}::integer=ANY(dc.allowed_customer_ids))
+       AND ($${customerParam + 2}::boolean OR dc.allowed_cities='{}'::text[] OR $${customerParam + 1}::text=ANY(dc.allowed_cities))
      ORDER BY dcp.product_id,dcp.discount_percent DESC,dc.external_id`,
-    [currentBrasiliaDate(), ...ids, customerExternalId, normalizedCity(customerCity)],
+    [currentBrasiliaDate(), ...ids, customerExternalId, normalizedCity(customerCity), includeAll],
   )
   const offers = new Map()
   for (const row of result.rows) {
@@ -1533,8 +1539,8 @@ app.post('/api/auth/logout', async (request, response, next) => {
 
 app.get('/api/auth/me', (request, response) => {
   if (request.authError) return response.status(401).json({ message: 'Sua sessão expirou. Entre novamente.' })
-  if (request.customer) return response.json({ accountType: 'customer', customer: customerJson(request.customer) })
   if (request.staff) return response.json({ accountType: 'staff', user: staffJson(request.staff) })
+  if (request.customer) return response.json({ accountType: 'customer', customer: customerJson(request.customer) })
   return response.status(401).json({ message: 'Sessão não autenticada.' })
 })
 
@@ -1698,7 +1704,8 @@ app.put('/api/staff/site/institutional', requireMarketingAccess, async (request,
 app.get('/api/banners', async (request, response, next) => {
   try {
     const placement = request.query.placement === 'catalog' ? 'catalog' : 'hero'
-    const pricing = await customerPricing(pool, request.customer)
+    const staffView = Boolean(request.staff)
+    const pricing = staffView ? null : await customerPricing(pool, request.customer)
     const restrictedSupplierIds = pricing?.restrictedSupplierIds || []
     const customerExternalId = Number(request.customer?.external_id) || null
     // pg-mem não implementa referências correlacionadas dentro destes EXISTS.
@@ -1726,8 +1733,8 @@ app.get('/api/banners', async (request, response, next) => {
                AND bdc.origin='ecommerce' AND bdc.active=TRUE
                AND bdc.starts_on<=$3::date AND bdc.ends_on>=$3::date
                AND ($2::integer[] = '{}'::integer[] OR NOT (bp.supplier_id = ANY($2::integer[])))
-               AND (bdc.allowed_customer_ids='{}'::integer[] OR $4::integer=ANY(bdc.allowed_customer_ids))
-               AND (bdc.allowed_cities='{}'::text[] OR $5::text=ANY(bdc.allowed_cities))
+               AND ($6::boolean OR bdc.allowed_customer_ids='{}'::integer[] OR $4::integer=ANY(bdc.allowed_customer_ids))
+               AND ($6::boolean OR bdc.allowed_cities='{}'::text[] OR $5::text=ANY(bdc.allowed_cities))
            ))
          )` : ''
     const result = await pool.query(
@@ -1751,7 +1758,7 @@ app.get('/api/banners', async (request, response, next) => {
          ${destinationAvailability}
        ORDER BY b.position, b.id`,
       process.env.DATABASE_URL
-        ? [placement, postgresIntegerArray(restrictedSupplierIds), currentBrasiliaDate(), customerExternalId, normalizedCity(request.customer?.city)]
+        ? [placement, postgresIntegerArray(restrictedSupplierIds), currentBrasiliaDate(), customerExternalId, normalizedCity(request.customer?.city), staffView]
         : [placement],
     )
     return response.json({ banners: result.rows.map((banner) => ({
@@ -2305,6 +2312,7 @@ app.post('/api/integrations/stocks/sync', async (request, response, next) => {
 })
 
 app.post('/api/customer/quote', async (request, response, next) => {
+  if (rejectStaffPurchase(request, response)) return
   if (!request.customer) return response.status(401).json({ message: 'Entre na sua conta para calcular o pedido.' })
   const parsed = orderQuoteSchema.safeParse(request.body)
   if (!parsed.success) return response.status(400).json({ message: parsed.error.issues[0].message })
@@ -2354,6 +2362,7 @@ app.post('/api/customer/quote', async (request, response, next) => {
 // Checagem antecipada para alterações no carrinho. Ela não reserva unidades:
 // a validação definitiva continua sendo feita dentro da transação do pedido.
 app.post('/api/customer/stock-check', async (request, response, next) => {
+  if (rejectStaffPurchase(request, response)) return
   if (!request.customer) return response.status(401).json({ message: 'Entre na sua conta para adicionar produtos.' })
   if ((request.customer.registration_status || 'approved') !== 'approved') {
     return response.status(403).json({ message: 'Seu cadastro ainda está em análise.' })
@@ -2387,6 +2396,7 @@ app.post('/api/customer/stock-check', async (request, response, next) => {
 })
 
 app.get('/api/customer/cart', async (request, response, next) => {
+  if (rejectStaffPurchase(request, response)) return
   if (!request.customer) return response.status(401).json({ message: 'Entre na sua conta para consultar o carrinho.' })
   try {
     const pricing = await customerPricing(pool, request.customer)
@@ -2449,6 +2459,7 @@ app.get('/api/customer/cart', async (request, response, next) => {
 })
 
 app.put('/api/customer/cart/:productId', async (request, response, next) => {
+  if (rejectStaffPurchase(request, response)) return
   if (!request.customer) return response.status(401).json({ message: 'Entre na sua conta para alterar o carrinho.' })
   if ((request.customer.registration_status || 'approved') !== 'approved') {
     return response.status(403).json({ message: 'Seu cadastro ainda está em análise.' })
@@ -2497,6 +2508,7 @@ app.put('/api/customer/cart/:productId', async (request, response, next) => {
 })
 
 app.delete('/api/customer/cart/:productId', async (request, response, next) => {
+  if (rejectStaffPurchase(request, response)) return
   if (!request.customer) return response.status(401).json({ message: 'Entre na sua conta para alterar o carrinho.' })
   const productId = Number(request.params.productId)
   if (!Number.isSafeInteger(productId) || productId < 1) return response.status(400).json({ message: 'Produto inválido.' })
@@ -2514,6 +2526,7 @@ app.delete('/api/customer/cart/:productId', async (request, response, next) => {
 })
 
 app.delete('/api/customer/cart', async (request, response, next) => {
+  if (rejectStaffPurchase(request, response)) return
   if (!request.customer) return response.status(401).json({ message: 'Entre na sua conta para alterar o carrinho.' })
   try {
     await pool.query('DELETE FROM customer_cart_items WHERE customer_id=$1', [request.customer.id])
@@ -2530,7 +2543,8 @@ app.delete('/api/customer/cart', async (request, response, next) => {
 
 app.get('/api/campaigns', async (request, response, next) => {
   try {
-    const pricing = await customerPricing(pool, request.customer)
+    const staffView = Boolean(request.staff)
+    const pricing = staffView ? null : await customerPricing(pool, request.customer)
     const restrictedSupplierIds = pricing?.restrictedSupplierIds || []
     const customerExternalId = Number(request.customer?.external_id) || null
     const result = await pool.query(
@@ -2544,10 +2558,10 @@ app.get('/api/campaigns', async (request, response, next) => {
        JOIN products p ON p.id=dcp.product_id AND p.active=TRUE
        WHERE dc.origin='ecommerce' AND dc.active=TRUE AND dc.starts_on<=$1::date AND dc.ends_on>=$1::date
          AND ($2::integer[]='{}'::integer[] OR NOT (p.supplier_id=ANY($2::integer[])))
-         AND (dc.allowed_customer_ids='{}'::integer[] OR $3::integer=ANY(dc.allowed_customer_ids))
-         AND (dc.allowed_cities='{}'::text[] OR $4::text=ANY(dc.allowed_cities))
+         AND ($5::boolean OR dc.allowed_customer_ids='{}'::integer[] OR $3::integer=ANY(dc.allowed_customer_ids))
+         AND ($5::boolean OR dc.allowed_cities='{}'::text[] OR $4::text=ANY(dc.allowed_cities))
        ORDER BY dc.starts_on DESC,dc.external_id,p.orders_last_30_days DESC,p.name,dcp.discount_percent DESC`,
-      [currentBrasiliaDate(), postgresIntegerArray(restrictedSupplierIds), customerExternalId, normalizedCity(request.customer?.city)],
+      [currentBrasiliaDate(), postgresIntegerArray(restrictedSupplierIds), customerExternalId, normalizedCity(request.customer?.city), staffView],
     )
     const campaigns = new Map()
     for (const row of result.rows) {
@@ -2634,15 +2648,16 @@ app.get('/api/products', async (request, response, next) => {
       conditions.push(`p.section_code = $${params.length}`)
     }
     if (Number.isSafeInteger(campaign) && campaign > 0) {
+      const staffView = Boolean(request.staff)
       const selectedCampaign = await pool.query(
         `SELECT dcf.id,dcpf.product_id
          FROM discount_campaigns dcf
          LEFT JOIN discount_campaign_products dcpf ON dcpf.campaign_id=dcf.id
          WHERE dcf.external_id=$1 AND dcf.origin='ecommerce' AND dcf.active=TRUE
            AND dcf.starts_on<=$2::date AND dcf.ends_on>=$2::date
-           AND (dcf.allowed_customer_ids='{}'::integer[] OR $3::integer=ANY(dcf.allowed_customer_ids))
-           AND (dcf.allowed_cities='{}'::text[] OR $4::text=ANY(dcf.allowed_cities))`,
-        [campaign, currentBrasiliaDate(), customerExternalId, normalizedCity(request.customer?.city)],
+           AND ($5::boolean OR dcf.allowed_customer_ids='{}'::integer[] OR $3::integer=ANY(dcf.allowed_customer_ids))
+           AND ($5::boolean OR dcf.allowed_cities='{}'::text[] OR $4::text=ANY(dcf.allowed_cities))`,
+        [campaign, currentBrasiliaDate(), customerExternalId, normalizedCity(request.customer?.city), staffView],
       )
       const selected = [...new Set(selectedCampaign.rows.map((row) => Number(row.product_id)).filter(Boolean))]
       if (selected.length) {
@@ -2651,7 +2666,7 @@ app.get('/api/products', async (request, response, next) => {
         conditions.push(`p.id IN (${selected.map((_, index) => `$${first + index + 1}`).join(',')})`)
       } else conditions.push('FALSE')
     }
-    const pricing = await customerPricing(pool, request.customer)
+    const pricing = request.staff ? null : await customerPricing(pool, request.customer)
     if (pricing?.restrictedSupplierIds?.length) {
       params.push(postgresIntegerArray(pricing.restrictedSupplierIds))
       conditions.push(`NOT (p.supplier_id = ANY($${params.length}::integer[]))`)
@@ -2698,6 +2713,7 @@ app.get('/api/products', async (request, response, next) => {
       result.rows.map((row) => Number(row.id)),
       customerExternalId,
       request.customer?.city,
+      Boolean(request.staff),
     )
     response.json({
       products: result.rows.map((row) => {
@@ -2801,7 +2817,7 @@ app.delete('/api/staff/suppliers/:id/image', requireMarketingAccess, changeSuppl
 
 app.get('/api/catalog/navigation', async (request, response, next) => {
   try {
-    const pricing = await customerPricing(pool, request.customer)
+    const pricing = request.staff ? null : await customerPricing(pool, request.customer)
     const restrictedSupplierIds = pricing?.restrictedSupplierIds || []
     const taxonomyResult = await pool.query(
       `SELECT department_code, department, section_code, section, COUNT(*)::int AS product_count
@@ -2878,7 +2894,7 @@ app.get('/api/products/:code', async (request, response, next) => {
     )
     if (!result.rows.length) return response.status(404).json({ message: 'Produto não encontrado ou indisponível.' })
     const row = result.rows[0]
-    const pricing = await customerPricing(pool, request.customer)
+    const pricing = request.staff ? null : await customerPricing(pool, request.customer)
     if (pricing?.restrictedSupplierIds?.includes(Number(row.supplier_id))) {
       return response.status(404).json({ message: 'Produto não encontrado ou indisponível.' })
     }
@@ -2921,7 +2937,7 @@ app.get('/api/products/:code', async (request, response, next) => {
       }))
       staffPricing = pricingResult
     }
-    const campaignOffers = await activeCampaignOffers(pool, [Number(row.id)], request.customer?.external_id, request.customer?.city)
+    const campaignOffers = await activeCampaignOffers(pool, [Number(row.id)], request.customer?.external_id, request.customer?.city, Boolean(request.staff))
     return response.json({ product: {
       id: Number(row.id), code: Number(row.external_id), supplierId: Number(row.supplier_id || 0),
       brand: row.brand, name: row.name, package: row.package || '', masterPackage: row.master_package || '',
@@ -4060,6 +4076,7 @@ app.delete('/api/staff/banners/:id', requireMarketingAccess, async (request, res
 })
 
 app.post('/api/orders', async (request, response, next) => {
+  if (rejectStaffPurchase(request, response)) return
   if (!request.customer) return response.status(401).json({ message: 'Entre na sua conta para finalizar o pedido.' })
   if ((request.customer.registration_status || 'approved') !== 'approved') {
     return response.status(403).json({ message: 'Seu cadastro está em análise. Os pedidos serão liberados após a aprovação da equipe Ômega.' })
