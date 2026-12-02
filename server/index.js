@@ -853,7 +853,9 @@ function lowestPlanPrice(row, priceTables, pricing = null) {
   const increasePercent = Number(row?.tax_increase_percent)
   if (!Number.isFinite(increasePercent) || increasePercent < 0) return null
   if (increasePercent === 0) return basePrice
-  return Math.round(basePrice * (1 + increasePercent / 100) * 1_000_000) / 1_000_000
+  // O preço fiscal final usa duas casas: o terceiro decimal define se a
+  // segunda casa sobe ou permanece (arredondamento comercial mais próximo).
+  return money2(basePrice * (1 + increasePercent / 100))
 }
 
 async function staffProductPricing(database, productId) {
