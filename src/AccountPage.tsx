@@ -1215,6 +1215,7 @@ export default function AccountPage() {
           )}
         </div>
       </section>
+      <p className="account-privacy-note">Ao utilizar este site, seus dados são tratados conforme nossa <a href="/privacidade">Política de Privacidade</a>.</p>
       {sentTo && (
         <div
           className="overlay modal-overlay"

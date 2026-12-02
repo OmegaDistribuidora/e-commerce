@@ -37,6 +37,7 @@ import ProductPage from "./ProductPage";
 import CampaignsPage from "./CampaignsPage";
 import AboutPage from "./AboutPage";
 import PartnersPage from "./PartnersPage";
+import PrivacyPage from "./PrivacyPage";
 import { HeroSkeleton, Skeleton } from "./Skeleton";
 import { authenticatedFetch } from "./api";
 import {
@@ -85,6 +86,7 @@ function App() {
   if (window.location.pathname === "/campanhas") return <CampaignsPage />;
   if (window.location.pathname === "/sobre") return <AboutPage />;
   if (window.location.pathname === "/parceiros") return <PartnersPage />;
+  if (window.location.pathname === "/privacidade") return <PrivacyPage />;
   const productMatch = /^\/produto\/(\d+)$/.exec(window.location.pathname);
   if (productMatch) return <ProductPage code={Number(productMatch[1])} />;
   const parameters = new URLSearchParams(window.location.search);
@@ -1880,6 +1882,7 @@ function StorePage({
             <h2><Layers3 size={17} /> Institucional</h2>
             <a href="/sobre">Sobre a Ômega</a>
             <a href="/parceiros">Nossos parceiros</a>
+            <a href="/privacidade">Política de Privacidade</a>
             <a href={whatsappUrl} target="_blank" rel="noopener noreferrer">Fale conosco</a>
           </nav>
           <div className="site-footer-column site-footer-contact">
