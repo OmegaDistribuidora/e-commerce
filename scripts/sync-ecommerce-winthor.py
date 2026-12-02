@@ -83,6 +83,10 @@ NON_RECEIVABLE_SALE_CONDITIONS = (5, 10)
 # Planos oferecidos no e-commerce: ativos (STATUS = 'A') e que não são bonificação/troca (TIPOPRAZO = 'B').
 SELLABLE_PLAN_FILTER = "NVL(status, 'X') = 'A' AND NVL(tipoprazo, 'N') <> 'B'"
 
+# Cobrancas oferecidas no e-commerce e o nome exibido ao cliente. Cheque e demais cobrancas
+# nao sao oferecidos. Dinheiro/PIX so aceita planos a vista; boleto so planos a prazo.
+ECOMMERCE_CHARGINGS = {"BK": "Boleto", "DH": "Dinheiro/PIX"}
+
 # Regiões sempre enviadas: preço de referência para cadastros ainda sem condições sincronizadas
 # (Varejo usa a região 1 e Redes a região 12).
 DEFAULT_PRICE_REGIONS = (1, 12)
@@ -453,6 +457,15 @@ def sync_customer_conditions(dsn, token: str) -> set[int]:
                     WHERE {SELLABLE_PLAN_FILTER}"""
             )
             plan_rows = cursor.fetchall()
+            # Planos vinculados a cada cobranca (rotina 522). Sem vinculo, a cobranca aceita qualquer plano.
+            cursor.execute(
+                "SELECT codcob, codplpag FROM pccobplpag WHERE codcob IN ("
+                + ",".join(f"'{code}'" for code in ECOMMERCE_CHARGINGS) + ")"
+            )
+            charging_plan_links = {}
+            for charging_code, plan_code in cursor.fetchall():
+                charging_plan_links.setdefault(str(charging_code).strip(), set()).add(int(plan_code))
+            customer_chargings = {}
             customer_rows = []
             customer_plans = {}
             open_titles = {}
@@ -525,6 +538,15 @@ def sync_customer_conditions(dsn, token: str) -> set[int]:
                 )
                 for customer_code, plan_code in cursor.fetchall():
                     customer_plans.setdefault(int(customer_code), []).append(int(plan_code))
+                # Cobrancas do cliente: a principal do cadastro e as adicionais (PCCOBCLI).
+                cursor.execute(
+                    f"""SELECT codcli, codcob FROM pcclient WHERE codcli IN ({binds}) AND codcob IS NOT NULL
+                        UNION
+                        SELECT codcli, codcob FROM pccobcli WHERE codcli IN ({binds})""",
+                    params,
+                )
+                for customer_code, charging_code in cursor.fetchall():
+                    customer_chargings.setdefault(int(customer_code), set()).add(str(charging_code).strip())
                 cursor.execute(
                     f"""SELECT codcli, NVL(SUM(valor), 0)
                         FROM pcprest
@@ -576,6 +598,18 @@ def sync_customer_conditions(dsn, token: str) -> set[int]:
         region = int(price_region) if price_region is not None else None
         if region is not None:
             regions.add(region)
+        charging_options = []
+        for charging_code, charging_label in ECOMMERCE_CHARGINGS.items():
+            if charging_code not in customer_chargings.get(int(code), set()):
+                continue
+            linked = charging_plan_links.get(charging_code)
+            plan_codes = [
+                str(value) for value in unique_codes
+                if (plan_map[value]["days"] == 0) == (charging_code == "DH")
+                and (not linked or value in linked)
+            ]
+            if plan_codes:
+                charging_options.append({"code": charging_code, "label": charging_label, "planCodes": plan_codes})
         restricted_suppliers = set(customer_restricted_suppliers.get(int(code), set()))
         if plaza_code is not None:
             restricted_suppliers.update(plaza_restricted_suppliers.get(int(plaza_code), set()))
@@ -609,6 +643,7 @@ def sync_customer_conditions(dsn, token: str) -> set[int]:
                 {"code": str(value), "label": plan_map[value]["label"], "priceTable": plan_map[value]["priceTable"]}
                 for value in unique_codes
             ],
+            "chargingOptions": charging_options,
             "sourceUpdatedAt": snapshot_at,
         })
 

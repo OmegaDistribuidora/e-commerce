@@ -345,6 +345,12 @@ export const customerConditionsSyncSchema = z.object({
     allowSalesMultiple: z.boolean().default(true),
     restrictedSupplierIds: z.array(z.coerce.number().int().positive()).max(10000).default([]),
     paymentPlans: z.array(paymentPlanSyncSchema).max(100),
+    // Cobrancas permitidas (sem cheque) e os planos de cada uma. Opcional para cargas antigas.
+    chargingOptions: z.array(z.object({
+      code: z.enum(['BK', 'DH']),
+      label: z.string().trim().min(1).max(60),
+      planCodes: z.array(z.coerce.string().trim().min(1).max(30)).max(100),
+    })).max(10).optional(),
     sourceUpdatedAt: z.string().datetime({ offset: true }).nullable().optional(),
   })).max(50000),
 })

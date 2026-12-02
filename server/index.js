@@ -2139,10 +2139,10 @@ app.post('/api/integrations/customers/conditions', async (request, response, nex
         `INSERT INTO customer_commercial_conditions
           (customer_id, credit_limit, open_titles_amount, open_orders_amount, price_region, stock_branch,
            invoice_branch, is_blocked, is_contribution_exempt, allow_sales_multiple,
-           restricted_supplier_ids, payment_plans, source_updated_at)
+           restricted_supplier_ids, payment_plans, source_updated_at, charging_options)
          SELECT id,$2::numeric,$5::numeric,$6::numeric,$7::int,$9::int,
                 $12::int,$10::boolean,$13::boolean,$11::boolean,
-                $8::integer[],$3::jsonb,$4::timestamptz
+                $8::integer[],$3::jsonb,$4::timestamptz,COALESCE($14::jsonb,'[]'::jsonb)
          FROM customers WHERE external_id=$1 AND active=TRUE
          ON CONFLICT (customer_id) DO UPDATE SET credit_limit=EXCLUDED.credit_limit,
            open_titles_amount=EXCLUDED.open_titles_amount, open_orders_amount=EXCLUDED.open_orders_amount,
@@ -2154,12 +2154,15 @@ app.post('/api/integrations/customers/conditions', async (request, response, nex
            allow_sales_multiple=EXCLUDED.allow_sales_multiple,
            restricted_supplier_ids=EXCLUDED.restricted_supplier_ids,
            payment_plans=EXCLUDED.payment_plans, source_updated_at=EXCLUDED.source_updated_at,
+           charging_options=CASE WHEN $14::jsonb IS NULL THEN customer_commercial_conditions.charging_options
+                                 ELSE EXCLUDED.charging_options END,
            updated_at=CURRENT_TIMESTAMP
          RETURNING customer_id`,
         [condition.externalId, condition.creditLimit, JSON.stringify(condition.paymentPlans), condition.sourceUpdatedAt || null,
           condition.openTitlesAmount, condition.openOrdersAmount, condition.priceRegion ?? null,
           postgresIntegerArray(condition.restrictedSupplierIds), condition.stockBranch ?? null, condition.isBlocked,
-          condition.allowSalesMultiple, condition.invoiceBranch ?? null, condition.isContributionExempt],
+          condition.allowSalesMultiple, condition.invoiceBranch ?? null, condition.isContributionExempt,
+          condition.chargingOptions ? JSON.stringify(condition.chargingOptions) : null],
       )
       updatedCount += result.rowCount
     }
