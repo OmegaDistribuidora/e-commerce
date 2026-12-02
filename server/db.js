@@ -144,9 +144,24 @@ export async function initializeDatabase() {
   await pool.query('ALTER TABLE customer_commercial_conditions ADD COLUMN IF NOT EXISTS open_orders_amount NUMERIC(14,2) NOT NULL DEFAULT 0')
   await pool.query('ALTER TABLE customer_commercial_conditions ADD COLUMN IF NOT EXISTS price_region INTEGER')
   await pool.query('ALTER TABLE customer_commercial_conditions ADD COLUMN IF NOT EXISTS stock_branch INTEGER')
+  await pool.query('ALTER TABLE customer_commercial_conditions ADD COLUMN IF NOT EXISTS invoice_branch INTEGER')
   await pool.query('ALTER TABLE customer_commercial_conditions ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE')
+  await pool.query('ALTER TABLE customer_commercial_conditions ADD COLUMN IF NOT EXISTS is_contribution_exempt BOOLEAN NOT NULL DEFAULT FALSE')
   await pool.query('ALTER TABLE customer_commercial_conditions ADD COLUMN IF NOT EXISTS allow_sales_multiple BOOLEAN NOT NULL DEFAULT TRUE')
   await pool.query("ALTER TABLE customer_commercial_conditions ADD COLUMN IF NOT EXISTS restricted_supplier_ids INTEGER[] NOT NULL DEFAULT '{}'")
+  if (process.env.DATABASE_URL) {
+    await pool.query(`CREATE TABLE IF NOT EXISTS product_tax_adjustments (
+      product_id BIGINT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      branch INTEGER NOT NULL CHECK (branch IN (1, 3)),
+      destination_state CHAR(2) NOT NULL,
+      tax_code INTEGER NOT NULL,
+      increase_percent NUMERIC(9,4) NOT NULL DEFAULT 0 CHECK (increase_percent >= 0),
+      source_updated_at TIMESTAMPTZ,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (product_id, branch, destination_state)
+    )`)
+    await pool.query('CREATE INDEX IF NOT EXISTS idx_product_tax_adjustments_lookup ON product_tax_adjustments(branch,destination_state,product_id)')
+  }
   await pool.query('ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS customer_restricted BOOLEAN NOT NULL DEFAULT FALSE')
   await pool.query("ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS origin VARCHAR(12) NOT NULL DEFAULT 'winthor'")
   await pool.query('ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS name VARCHAR(160)')

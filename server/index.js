@@ -12,7 +12,7 @@ import { purchaseMultiple } from './purchase-multiple.js'
 import { isForwardStage, queueOrderStage, startOrderEmailWorker } from './order-email.js'
 import { clearSessionCookie, clearStaffSessionCookie, createSession, getCookie, hashPassword, hashSessionToken, sessionCookie, staffSessionCookie, verifyPassword } from './auth.js'
 import { findCustomerInvitesByDocument, findSupabaseUserByEmail, inviteSupabaseUser, removeSupabaseUser, updateSupabaseUser, verifySupabaseAccessToken, supabaseAuthConfigured } from './supabase-auth.js'
-import { bannerSchema, bannersBulkSchema, cartQuantitySchema, couponSchema, customerConditionsSyncSchema, customerProfileSchema, customerUpdateSchema, digits, emailCheckSchema, institutionalPageSchema, loginSchema, lookupSchema, orderQuoteSchema, orderSchema, productStocksSyncSchema, productSyncSchema, regionPricesSyncSchema, staffCustomerApproveSchema, staffOrderLinkSchema, staffPasswordSchema, staffTelevendasCodeSchema, staffUserSchema, stockCheckSchema } from './validation.js'
+import { bannerSchema, bannersBulkSchema, cartQuantitySchema, couponSchema, customerConditionsSyncSchema, customerProfileSchema, customerUpdateSchema, digits, emailCheckSchema, institutionalPageSchema, loginSchema, lookupSchema, orderQuoteSchema, orderSchema, productStocksSyncSchema, productSyncSchema, productTaxAdjustmentsSyncSchema, regionPricesSyncSchema, staffCustomerApproveSchema, staffOrderLinkSchema, staffPasswordSchema, staffTelevendasCodeSchema, staffUserSchema, stockCheckSchema } from './validation.js'
 
 const app = express()
 app.set('trust proxy', 1)
@@ -815,7 +815,12 @@ const priceColumn = (table) => `price_${priceTableOf(table)}`
 async function customerPricing(database, customer) {
   if (!customer) return null
   const result = await database.query(
-    'SELECT price_region, stock_branch, is_blocked, allow_sales_multiple, payment_plans, restricted_supplier_ids FROM customer_commercial_conditions WHERE customer_id=$1',
+    `SELECT cc.price_region,cc.stock_branch,cc.invoice_branch,cc.is_blocked,
+            cc.is_contribution_exempt,cc.allow_sales_multiple,cc.payment_plans,
+            cc.restricted_supplier_ids,c.state AS destination_state
+     FROM customer_commercial_conditions cc
+     JOIN customers c ON c.id=cc.customer_id
+     WHERE cc.customer_id=$1`,
     [customer.id],
   )
   const row = result.rows[0]
@@ -828,13 +833,27 @@ async function customerPricing(database, customer) {
   const restrictedSupplierIds = (Array.isArray(row?.restricted_supplier_ids) ? row.restricted_supplier_ids : [])
     .map(Number).filter((value) => Number.isSafeInteger(value) && value > 0)
   const stockBranch = [1, 3].includes(Number(row?.stock_branch)) ? Number(row.stock_branch) : null
-  return { region, stockBranch, isBlocked: Boolean(row?.is_blocked), allowSalesMultiple: row?.allow_sales_multiple !== false, plans, priceTables: [...new Set(plans.map((plan) => plan.priceTable))], restrictedSupplierIds }
+  const invoiceBranch = [1, 3].includes(Number(row?.invoice_branch)) ? Number(row.invoice_branch) : null
+  const destinationState = String(row?.destination_state || '').trim().toUpperCase().slice(0, 2)
+  return { region, stockBranch, invoiceBranch, destinationState,
+    isBlocked: Boolean(row?.is_blocked), isContributionExempt: Boolean(row?.is_contribution_exempt),
+    allowSalesMultiple: row?.allow_sales_multiple !== false, plans,
+    priceTables: [...new Set(plans.map((plan) => plan.priceTable))], restrictedSupplierIds }
 }
 
 // Menor preço positivo entre as tabelas dos planos liberados para o cliente.
-function lowestPlanPrice(row, priceTables) {
+function lowestPlanPrice(row, priceTables, pricing = null) {
   const prices = priceTables.map((table) => Number(row?.[priceColumn(table)])).filter((price) => price > 0)
-  return prices.length ? Math.min(...prices) : null
+  if (!prices.length) return null
+  const basePrice = Math.min(...prices)
+  if (!pricing?.isContributionExempt) return basePrice
+  // Para cliente isento, a ausência da combinação produto/filial/UF não
+  // pode silenciosamente virar preço normal: isso subfaturaria o pedido.
+  if (row?.tax_increase_percent == null) return null
+  const increasePercent = Number(row?.tax_increase_percent)
+  if (!Number.isFinite(increasePercent) || increasePercent < 0) return null
+  if (increasePercent === 0) return basePrice
+  return Math.round(basePrice * (1 + increasePercent / 100) * 1_000_000) / 1_000_000
 }
 
 async function staffProductPricing(database, productId) {
@@ -939,13 +958,16 @@ async function priceCartItems(database, pricing, plan, items, customerExternalId
   }
   items = [...quantities].map(([productId, quantity]) => ({ productId, quantity }))
   const productIds = [...new Set(items.map((item) => item.productId))]
-  const placeholders = productIds.map((_, index) => `$${index + 2}`).join(',')
+  const placeholders = productIds.map((_, index) => `$${index + 4}`).join(',')
   const result = await database.query(
-    `SELECT p.id, p.external_id, p.supplier_id, p.section_code, p.name, p.units_per_box, p.sales_multiple, p.sales_multiple_branch_1, p.sales_multiple_branch_3, CASE WHEN rp.${priceColumn(plan.priceTable)} > 0 THEN rp.${priceColumn(plan.priceTable)} END AS price
+    `SELECT p.id, p.external_id, p.supplier_id, p.section_code, p.name, p.units_per_box, p.sales_multiple, p.sales_multiple_branch_1, p.sales_multiple_branch_3,
+            CASE WHEN rp.${priceColumn(plan.priceTable)} > 0 THEN rp.${priceColumn(plan.priceTable)} END AS price,
+            (SELECT pta.increase_percent FROM product_tax_adjustments pta
+              WHERE pta.product_id=p.id AND pta.branch=$2 AND pta.destination_state=$3) AS tax_increase_percent
      FROM products p
      LEFT JOIN region_prices rp ON rp.product_id = p.id AND rp.region = $1
      WHERE p.active = TRUE AND p.id IN (${placeholders})`,
-    [pricing.region, ...productIds],
+    [pricing.region, pricing.invoiceBranch ?? -1, pricing.destinationState || '', ...productIds],
   )
   const productMap = new Map(result.rows.map((product) => [Number(product.id), product]))
   const restrictedSuppliers = new Set(pricing.restrictedSupplierIds || [])
@@ -964,7 +986,10 @@ async function priceCartItems(database, pricing, plan, items, customerExternalId
     if (units < salesMultiple || units % salesMultiple !== 0) {
       throw new RequestError(`A quantidade do produto ${product.external_id} deve ser um múltiplo de ${salesMultiple} unidades.`)
     }
-    const baseUnitPrice = Number(product.price)
+    const baseUnitPrice = lowestPlanPrice({ [priceColumn(plan.priceTable)]: product.price, tax_increase_percent: product.tax_increase_percent }, [plan.priceTable], pricing)
+    if (baseUnitPrice == null) {
+      throw new RequestError(`O produto ${product.external_id} - ${product.name} está sem preço para o seu cadastro. Remova-o do carrinho.`)
+    }
     const unitPrice = baseUnitPrice
     const discountPercent = 0
     return {
@@ -979,6 +1004,7 @@ async function priceCartItems(database, pricing, plan, items, customerExternalId
       lineTotal: money2(units * unitPrice),
     }
   })
+  const campaignPlaceholders = productIds.map((_, index) => `$${index + 2}`).join(',')
   const campaignResult = await database.query(
     `SELECT dc.external_id,dc.name,dc.rule_type,dc.discount_value,dc.threshold_basis,
             dc.threshold_quantity,dc.buy_quantity,dc.free_quantity,dc.reward_product_codes,dc.reward_items,
@@ -987,7 +1013,7 @@ async function priceCartItems(database, pricing, plan, items, customerExternalId
      JOIN discount_campaign_products dcp ON dcp.campaign_id=dc.id
      WHERE dc.origin='ecommerce' AND dc.active=TRUE
        AND dc.starts_on<=$1::date AND dc.ends_on>=$1::date
-       AND dcp.product_id IN (${placeholders})`,
+       AND dcp.product_id IN (${campaignPlaceholders})`,
     [currentBrasiliaDate(), ...productIds],
   )
   const campaignMap = new Map()
@@ -2109,13 +2135,20 @@ app.post('/api/integrations/customers/conditions', async (request, response, nex
       )
       const result = await client.query(
         `INSERT INTO customer_commercial_conditions
-          (customer_id, credit_limit, open_titles_amount, open_orders_amount, price_region, stock_branch, is_blocked, allow_sales_multiple, restricted_supplier_ids, payment_plans, source_updated_at)
-         SELECT id,$2::numeric,$5::numeric,$6::numeric,$7::int,$9::int,$10::boolean,$11::boolean,$8::integer[],$3::jsonb,$4::timestamptz FROM customers WHERE external_id=$1 AND active=TRUE
+          (customer_id, credit_limit, open_titles_amount, open_orders_amount, price_region, stock_branch,
+           invoice_branch, is_blocked, is_contribution_exempt, allow_sales_multiple,
+           restricted_supplier_ids, payment_plans, source_updated_at)
+         SELECT id,$2::numeric,$5::numeric,$6::numeric,$7::int,$9::int,
+                $12::int,$10::boolean,$13::boolean,$11::boolean,
+                $8::integer[],$3::jsonb,$4::timestamptz
+         FROM customers WHERE external_id=$1 AND active=TRUE
          ON CONFLICT (customer_id) DO UPDATE SET credit_limit=EXCLUDED.credit_limit,
            open_titles_amount=EXCLUDED.open_titles_amount, open_orders_amount=EXCLUDED.open_orders_amount,
            price_region=COALESCE(EXCLUDED.price_region, customer_commercial_conditions.price_region),
            stock_branch=COALESCE(EXCLUDED.stock_branch, customer_commercial_conditions.stock_branch),
+           invoice_branch=EXCLUDED.invoice_branch,
            is_blocked=EXCLUDED.is_blocked,
+           is_contribution_exempt=EXCLUDED.is_contribution_exempt,
            allow_sales_multiple=EXCLUDED.allow_sales_multiple,
            restricted_supplier_ids=EXCLUDED.restricted_supplier_ids,
            payment_plans=EXCLUDED.payment_plans, source_updated_at=EXCLUDED.source_updated_at,
@@ -2123,7 +2156,8 @@ app.post('/api/integrations/customers/conditions', async (request, response, nex
          RETURNING customer_id`,
         [condition.externalId, condition.creditLimit, JSON.stringify(condition.paymentPlans), condition.sourceUpdatedAt || null,
           condition.openTitlesAmount, condition.openOrdersAmount, condition.priceRegion ?? null,
-          postgresIntegerArray(condition.restrictedSupplierIds), condition.stockBranch ?? null, condition.isBlocked, condition.allowSalesMultiple],
+          postgresIntegerArray(condition.restrictedSupplierIds), condition.stockBranch ?? null, condition.isBlocked,
+          condition.allowSalesMultiple, condition.invoiceBranch ?? null, condition.isContributionExempt],
       )
       updatedCount += result.rowCount
     }
@@ -2214,6 +2248,119 @@ app.post('/api/integrations/prices/sync', async (request, response, next) => {
     await client.query('DROP TABLE ecommerce_price_stage')
     await client.query('COMMIT')
     return response.json({ regions: regions.length, sourceCount: rows.length, changedCount: changed.rowCount, removedCount })
+  } catch (error) {
+    await client.query('ROLLBACK')
+    return next(error)
+  } finally {
+    client.release()
+  }
+})
+
+app.post('/api/integrations/tax-adjustments/sync', async (request, response, next) => {
+  if (!validIntegrationToken(request)) return response.status(401).json({ message: 'Credencial de integração inválida.' })
+  const parsed = productTaxAdjustmentsSyncSchema.safeParse(request.body)
+  if (!parsed.success) return response.status(400).json({ message: parsed.error.issues[0].message })
+
+  const fullSync = parsed.data.mode === 'full'
+  const branches = [...new Set(parsed.data.branches)].sort()
+  const states = [...new Set(parsed.data.states.map((state) => state.toUpperCase()))].sort()
+  const branchSet = new Set(branches)
+  const stateSet = new Set(states)
+  const rowMap = new Map()
+  for (const row of parsed.data.adjustments) {
+    if (!branchSet.has(row[1]) || !stateSet.has(row[2])) {
+      return response.status(400).json({ message: 'Ajuste tributário fora da filial ou UF declarada na carga.' })
+    }
+    const key = `${row[0]}:${row[1]}:${row[2]}`
+    const previous = rowMap.get(key)
+    if (previous && (previous[3] !== row[3] || previous[4] !== row[4])) {
+      return response.status(409).json({ message: `Ajustes tributários conflitantes para ${key}.` })
+    }
+    rowMap.set(key, row)
+  }
+  const rows = [...rowMap.values()]
+  const minimum = Math.max(1, Number(process.env.PRODUCT_SYNC_MIN_COUNT) || 100)
+  if (fullSync) {
+    for (const branch of branches) {
+      const count = rows.filter((row) => row[1] === branch).length
+      if (count < minimum) {
+        return response.status(409).json({
+          message: `Sincronização tributária da filial ${branch} cancelada: ${count} itens, abaixo do mínimo de segurança (${minimum}).`,
+        })
+      }
+    }
+  }
+
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    if (process.env.DATABASE_URL) {
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('omega_ecommerce_tax_adjustment_sync'))")
+    }
+    await client.query(`CREATE TEMP TABLE ecommerce_tax_adjustment_stage (
+      external_id INTEGER NOT NULL, branch INTEGER NOT NULL, destination_state CHAR(2) NOT NULL,
+      tax_code INTEGER NOT NULL, increase_percent NUMERIC(9,4) NOT NULL
+    ) ON COMMIT DROP`)
+    for (let offset = 0; offset < rows.length; offset += 500) {
+      const batch = rows.slice(offset, offset + 500)
+      const params = []
+      const values = batch.map((row) => `(${row.map((value) => {
+        params.push(value)
+        return `$${params.length}`
+      }).join(',')})`)
+      await client.query(`INSERT INTO ecommerce_tax_adjustment_stage VALUES ${values.join(',')}`, params)
+    }
+
+    if (fullSync) {
+      const matchedByBranch = new Map((await client.query(
+        `SELECT s.branch,COUNT(*)::integer AS count
+         FROM ecommerce_tax_adjustment_stage s
+         JOIN products p ON p.company='Filial' AND p.external_id=s.external_id
+         GROUP BY s.branch`,
+      )).rows.map((row) => [Number(row.branch), Number(row.count)]))
+      for (const branch of branches) {
+        const count = matchedByBranch.get(branch) || 0
+        if (count < minimum) {
+          throw new RequestError(
+            `Sincronização tributária da filial ${branch} cancelada: somente ${count} itens correspondem ao catálogo ativo.`,
+            409,
+          )
+        }
+      }
+    }
+
+    const changed = rows.length ? await client.query(
+      `INSERT INTO product_tax_adjustments
+        (product_id, branch, destination_state, tax_code, increase_percent, source_updated_at)
+       SELECT p.id,s.branch,s.destination_state,s.tax_code,s.increase_percent,$1::timestamptz
+       FROM ecommerce_tax_adjustment_stage s
+       JOIN products p ON p.company='Filial' AND p.external_id=s.external_id
+       ON CONFLICT (product_id,branch,destination_state) DO UPDATE SET
+         tax_code=EXCLUDED.tax_code, increase_percent=EXCLUDED.increase_percent,
+         source_updated_at=EXCLUDED.source_updated_at, updated_at=CURRENT_TIMESTAMP
+       WHERE product_tax_adjustments.tax_code<>EXCLUDED.tax_code
+          OR product_tax_adjustments.increase_percent<>EXCLUDED.increase_percent`,
+      [parsed.data.sourceUpdatedAt],
+    ) : { rowCount: 0 }
+
+    let removedCount = 0
+    if (fullSync) {
+      const removed = await client.query(
+        `DELETE FROM product_tax_adjustments pta
+         WHERE pta.branch=ANY($1::integer[])
+           AND TRIM(pta.destination_state)=ANY($2::text[])
+           AND NOT EXISTS (
+             SELECT 1 FROM ecommerce_tax_adjustment_stage s
+             JOIN products p ON p.company='Filial' AND p.external_id=s.external_id
+             WHERE p.id=pta.product_id AND s.branch=pta.branch
+               AND s.destination_state=TRIM(pta.destination_state)
+           )`,
+        [branches, states],
+      )
+      removedCount = removed.rowCount
+    }
+    await client.query('COMMIT')
+    return response.json({ sourceCount: rows.length, changedCount: changed.rowCount, removedCount })
   } catch (error) {
     await client.query('ROLLBACK')
     return next(error)
@@ -2408,7 +2555,9 @@ app.get('/api/customer/cart', async (request, response, next) => {
               p.units_per_box,p.sales_multiple,p.sales_multiple_branch_1,p.sales_multiple_branch_3,p.min_boxes,p.department_code,p.department,
               p.section_code,p.section,p.image_path,p.image_data IS NOT NULL AS image_uploaded,
               p.image_hidden,p.image_updated_at,p.ean,p.manufacturer_code,p.ncm_code,
-              p.price_date,p.orders_last_30_days,cci.quantity,cc.updated_at AS cart_updated_at${priceColumns}
+              p.price_date,p.orders_last_30_days,cci.quantity,cc.updated_at AS cart_updated_at${priceColumns},
+              (SELECT pta.increase_percent FROM product_tax_adjustments pta
+                WHERE pta.product_id=p.id AND pta.branch=$4 AND pta.destination_state=$5) AS tax_increase_percent
        FROM customer_cart_items cci
        JOIN customer_carts cc ON cc.customer_id=cci.customer_id
        JOIN products p ON p.id=cci.product_id AND p.active=TRUE
@@ -2416,7 +2565,8 @@ app.get('/api/customer/cart', async (request, response, next) => {
        WHERE cci.customer_id=$1
          AND ($3::integer[]='{}'::integer[] OR NOT (p.supplier_id=ANY($3::integer[])))
        ORDER BY cci.created_at, p.name`,
-      [request.customer.id, priceTables.length ? pricing.region : -1, postgresIntegerArray(restrictedSupplierIds)],
+      [request.customer.id, priceTables.length ? pricing.region : -1, postgresIntegerArray(restrictedSupplierIds),
+        pricing.invoiceBranch ?? -1, pricing.destinationState || ''],
     )
     const campaignOffers = await activeCampaignOffers(
       pool,
@@ -2429,7 +2579,7 @@ app.get('/api/customer/cart', async (request, response, next) => {
     return response.json({
       updatedAt: result.rows[0]?.cart_updated_at || null,
       items: [...result.rows.map((row) => {
-        const customerPrice = lowestPlanPrice(row, priceTables)
+        const customerPrice = lowestPlanPrice(row, priceTables, pricing)
         return {
           id: Number(row.id), code: Number(row.external_id), supplierId: Number(row.supplier_id || 0),
           brand: row.brand, name: row.name, package: row.package || '', masterPackage: row.master_package || '',
@@ -2674,6 +2824,10 @@ app.get('/api/products', async (request, response, next) => {
     const priceTables = pricing?.region != null ? pricing.priceTables : []
     params.push(priceTables.length ? pricing.region : -1)
     const regionParam = params.length
+    params.push(pricing?.invoiceBranch ?? -1)
+    const taxBranchParam = params.length
+    params.push(pricing?.destinationState || '')
+    const destinationStateParam = params.length
     const priceColumns = priceTables.map((table) => `, rp.${priceColumn(table)}`).join('')
     const staffPriceColumns = request.staff ? ', staff_price.min_price AS staff_min_price, staff_price.max_price AS staff_max_price' : ''
     const staffPriceJoin = request.staff
@@ -2697,7 +2851,10 @@ app.get('/api/products', async (request, response, next) => {
               p.category, p.department_code, p.department, p.section_code, p.section, p.image_path,
               p.image_data IS NOT NULL AS image_uploaded, p.image_hidden, p.image_updated_at, p.ean,
               p.manufacturer_code, p.ncm_code,
-              p.price_date, p.orders_last_30_days${priceColumns}${staffPriceColumns}
+              p.price_date, p.orders_last_30_days${priceColumns}${staffPriceColumns},
+              (SELECT pta.increase_percent FROM product_tax_adjustments pta
+                WHERE pta.product_id=p.id AND pta.branch=$${taxBranchParam}
+                  AND pta.destination_state=$${destinationStateParam}) AS tax_increase_percent
        FROM products p
        LEFT JOIN site_featured_products fp ON fp.product_id = p.id
        LEFT JOIN region_prices rp ON rp.product_id = p.id AND rp.region = $${regionParam}
@@ -2717,7 +2874,7 @@ app.get('/api/products', async (request, response, next) => {
     )
     response.json({
       products: result.rows.map((row) => {
-        const customerPrice = request.customer ? lowestPlanPrice(row, priceTables) : null
+        const customerPrice = request.customer ? lowestPlanPrice(row, priceTables, pricing) : null
         return {
         id: row.id,
         featuredPosition: row.featured_position == null ? null : Number(row.featured_position),
@@ -2902,11 +3059,15 @@ app.get('/api/products/:code', async (request, response, next) => {
     let planPrices = []
     if (pricing?.region != null && pricing.plans.length) {
       const priceResult = await pool.query(
-        `SELECT ${PRICE_TABLES.map((table) => `price_${table}`).join(', ')} FROM region_prices WHERE region=$1 AND product_id=$2`,
-        [pricing.region, row.id],
+        `SELECT ${PRICE_TABLES.map((table) => `rp.price_${table}`).join(', ')},pta.increase_percent AS tax_increase_percent
+         FROM products product
+         LEFT JOIN region_prices rp ON rp.product_id=product.id AND rp.region=$1
+         LEFT JOIN product_tax_adjustments pta ON pta.product_id=product.id AND pta.branch=$3 AND pta.destination_state=$4
+         WHERE product.id=$2`,
+        [pricing.region, row.id, pricing.invoiceBranch ?? -1, pricing.destinationState || ''],
       )
       const prices = priceResult.rows[0]
-      const priceFor = (table) => (prices && Number(prices[priceColumn(table)]) > 0 ? Number(prices[priceColumn(table)]) : null)
+      const priceFor = (table) => lowestPlanPrice(prices, [table], pricing)
       planPrices = pricing.plans
         .map((plan) => ({ code: plan.code, label: plan.label, unitPrice: priceFor(plan.priceTable) }))
         .filter((plan) => plan.unitPrice !== null)
@@ -2968,17 +3129,20 @@ app.get('/api/customer/favorites', async (request, response, next) => {
               p.units_per_box, p.sales_multiple, p.sales_multiple_branch_1, p.sales_multiple_branch_3, p.min_boxes, p.department_code, p.department,
               p.section_code, p.section, p.image_path, p.image_data IS NOT NULL AS image_uploaded,
               p.image_hidden, p.image_updated_at, p.ean, p.manufacturer_code, p.ncm_code,
-              p.price_date, cf.created_at AS favorited_at${priceColumns}
+              p.price_date, cf.created_at AS favorited_at${priceColumns},
+              (SELECT pta.increase_percent FROM product_tax_adjustments pta
+                WHERE pta.product_id=p.id AND pta.branch=$4 AND pta.destination_state=$5) AS tax_increase_percent
        FROM customer_favorites cf
        JOIN products p ON p.id=cf.product_id AND p.active=TRUE
        LEFT JOIN region_prices rp ON rp.product_id=p.id AND rp.region=$2
        WHERE cf.customer_id=$1
          AND ($3::integer[] = '{}'::integer[] OR NOT (p.supplier_id = ANY($3::integer[])))
        ORDER BY cf.created_at DESC`,
-      [request.customer.id, priceTables.length ? pricing.region : -1, postgresIntegerArray(restrictedSupplierIds)],
+      [request.customer.id, priceTables.length ? pricing.region : -1, postgresIntegerArray(restrictedSupplierIds),
+        pricing.invoiceBranch ?? -1, pricing.destinationState || ''],
     )
     return response.json({ favorites: result.rows.map((row) => {
-      const customerPrice = lowestPlanPrice(row, priceTables)
+      const customerPrice = lowestPlanPrice(row, priceTables, pricing)
       return {
         id: Number(row.id), code: Number(row.external_id), supplierId: Number(row.supplier_id || 0),
         brand: row.brand, name: row.name, package: row.package || '', masterPackage: row.master_package || '',
@@ -3416,7 +3580,8 @@ app.get('/api/staff/abandoned-carts', requireTelevendasAccess, async (request, r
     const carts = await pool.query(
       `SELECT cc.customer_id,cc.updated_at,c.external_id,c.legal_name,c.trade_name,c.document,c.email,c.phone,
               c.postal_code,c.address_line,c.address_number,c.address_complement,c.neighborhood,c.city,c.state,
-              ccc.price_region,ccc.payment_plans,ccc.restricted_supplier_ids
+              ccc.price_region,ccc.payment_plans,ccc.restricted_supplier_ids,
+              ccc.invoice_branch,ccc.is_contribution_exempt
        FROM customer_carts cc JOIN customers c ON c.id=cc.customer_id
        LEFT JOIN customer_commercial_conditions ccc ON ccc.customer_id=c.id
        WHERE cc.updated_at<=CURRENT_TIMESTAMP-INTERVAL '1 day' AND c.active=TRUE
@@ -3429,11 +3594,13 @@ app.get('/api/staff/abandoned-carts', requireTelevendasAccess, async (request, r
     const items = await pool.query(
       `SELECT ci.customer_id,ci.quantity,p.id,p.external_id,p.name,p.supplier_id,p.image_path,
               p.image_data IS NOT NULL AS image_uploaded,p.image_hidden,p.image_updated_at,
-              rp.price_1,rp.price_2,rp.price_3,rp.price_4,rp.price_5,rp.price_6,rp.price_7
+              rp.price_1,rp.price_2,rp.price_3,rp.price_4,rp.price_5,rp.price_6,rp.price_7,
+              pta.increase_percent AS tax_increase_percent
        FROM customer_cart_items ci JOIN products p ON p.id=ci.product_id AND p.active=TRUE
        JOIN customers c ON c.id=ci.customer_id
        LEFT JOIN customer_commercial_conditions ccc ON ccc.customer_id=c.id
        LEFT JOIN region_prices rp ON rp.product_id=p.id AND rp.region=ccc.price_region
+       LEFT JOIN product_tax_adjustments pta ON pta.product_id=p.id AND pta.branch=ccc.invoice_branch AND pta.destination_state=UPPER(c.state)
        WHERE ci.customer_id=ANY($1::bigint[]) ORDER BY ci.customer_id,ci.created_at`, [ids],
     )
     const grouped = new Map()
@@ -3445,12 +3612,13 @@ app.get('/api/staff/abandoned-carts', requireTelevendasAccess, async (request, r
     const output = carts.rows.map((cart) => {
       const plans = Array.isArray(cart.payment_plans) ? cart.payment_plans : []
       const tables = [...new Set(plans.map((plan) => priceTableOf(plan.priceTable)))]
+      const cartPricing = { isContributionExempt: Boolean(cart.is_contribution_exempt) }
       const restricted = new Set((cart.restricted_supplier_ids || []).map(Number))
       const visible = (grouped.get(Number(cart.customer_id)) || []).filter((item) => !restricted.has(Number(item.supplier_id)))
       let subtotal = 0
       let pricesAvailable = true
       const cartItems = visible.map((item) => {
-        const unitPrice = lowestPlanPrice(item, tables)
+        const unitPrice = lowestPlanPrice(item, tables, cartPricing)
         if (unitPrice == null) pricesAvailable = false
         else subtotal += unitPrice * Number(item.quantity)
         return { code: Number(item.external_id), name: item.name, quantity: Number(item.quantity), unitPrice,

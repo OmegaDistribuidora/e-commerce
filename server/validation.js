@@ -185,6 +185,21 @@ export const regionPricesSyncSchema = z.object({
   ])).max(500000),
 })
 
+// Linhas compactas: [CODPROD, CODFILIALNF, UFDESTINO, CODST, PERACRESCISMOPF].
+export const productTaxAdjustmentsSyncSchema = z.object({
+  mode: z.enum(['full', 'delta']).optional().default('full'),
+  branches: z.array(z.coerce.number().int().refine((value) => value === 1 || value === 3)).min(1).max(2),
+  states: z.array(z.string().trim().toUpperCase().length(2)).min(1).max(27),
+  sourceUpdatedAt: z.string().datetime({ offset: true }),
+  adjustments: z.array(z.tuple([
+    z.coerce.number().int().positive(),
+    z.coerce.number().int().refine((value) => value === 1 || value === 3),
+    z.string().trim().toUpperCase().length(2),
+    z.coerce.number().int().nonnegative(),
+    z.coerce.number().nonnegative().max(1000),
+  ])).max(100000),
+})
+
 // Linhas compactas: [CODPROD, CODFILIAL, estoque total, reservado, bloqueado].
 export const productStocksSyncSchema = z.object({
   sourceUpdatedAt: z.string().datetime({ offset: true }),
@@ -324,7 +339,9 @@ export const customerConditionsSyncSchema = z.object({
     openOrdersAmount: z.coerce.number().nonnegative().max(999999999999).default(0),
     priceRegion: z.coerce.number().int().nonnegative().nullable().optional(),
     stockBranch: z.coerce.number().int().refine((value) => value === 1 || value === 3).nullable().optional(),
+    invoiceBranch: z.coerce.number().int().refine((value) => value === 1 || value === 3).nullable().optional(),
     isBlocked: z.boolean().default(false),
+    isContributionExempt: z.boolean().default(false),
     allowSalesMultiple: z.boolean().default(true),
     restrictedSupplierIds: z.array(z.coerce.number().int().positive()).max(10000).default([]),
     paymentPlans: z.array(paymentPlanSyncSchema).max(100),
