@@ -414,6 +414,11 @@ img { display: block; max-width: 100%; }
 .success-modal > span svg { width: 34px; height: 34px; }
 .success-modal h2 { color: var(--navy); margin: 18px 0 8px; }
 .success-modal p { color: var(--muted); line-height: 1.6; font-size: 13px; }
+/* Aviso de pedido minimo do plano escolhido no fechamento */
+.minimum-alert-overlay { z-index: 130; }
+.minimum-alert-modal { width: min(440px, 100%); display: grid; gap: 10px; }
+.minimum-alert-modal > span { color: #b45309; background: #fff4e5; }
+.minimum-alert-modal p strong { color: var(--navy); }
 .toast { position: fixed; z-index: 150; bottom: 24px; left: 50%; transform: translateX(-50%); background: #092c5e; color: #fff; display: flex; align-items: center; gap: 9px; padding: 13px 18px; border-radius: 8px; font-size: 12px; font-weight: 700; box-shadow: 0 12px 32px rgba(0,30,70,.25); animation: toast-in .25s ease; }
 .toast svg { color: #59d798; }
 .minimum-order-widget { position: fixed; z-index: 45; right: 22px; bottom: 22px; width: 225px; padding: 13px 14px 12px; display: grid; gap: 6px; text-align: left; border: 1px solid #d7e2ef; border-radius: 12px; background: rgba(255,255,255,.96); color: var(--navy); box-shadow: 0 14px 40px rgba(5,38,80,.2); backdrop-filter: blur(10px); }

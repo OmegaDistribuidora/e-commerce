@@ -317,6 +317,8 @@ const paymentPlanSyncSchema = z.object({
   priceTable: z.coerce.number().int().min(1).max(7).optional(),
   // Prazo medio do plano: 0 = a vista (Dinheiro); acima de 0 = a prazo (Boleto).
   days: z.coerce.number().int().min(0).max(9999).optional(),
+  // Pedido minimo do plano no WinThor (PCPLPAG.VLMINPEDIDO). Ausente: vale o minimo padrao da loja.
+  minOrder: z.coerce.number().min(0).max(10000000).nullable().optional(),
 })
 
 export const customerConditionsSyncSchema = z.object({

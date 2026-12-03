@@ -830,6 +830,25 @@ const priceTableOf = (value) => (PRICE_TABLES.includes(Number(value)) ? Number(v
 // Coluna segura: o número é validado contra PRICE_TABLES antes de entrar no SQL.
 const priceColumn = (table) => `price_${priceTableOf(table)}`
 
+// Pedido minimo padrao, usado quando o plano ainda nao tem o minimo sincronizado do WinThor.
+const DEFAULT_MINIMUM_ORDER = 200
+// Planos que nunca podem ser usados no e-commerce (54 = A VISTA DESCARREGO). A sincronizacao ja
+// os exclui; o filtro aqui protege contra cargas antigas.
+const BLOCKED_PAYMENT_PLAN_CODES = new Set(['54'])
+const sellablePlans = (plans) => (Array.isArray(plans) ? plans : [])
+  .filter((plan) => plan && !BLOCKED_PAYMENT_PLAN_CODES.has(String(plan.code).trim()))
+// Pedido minimo do plano escolhido (PCPLPAG.VLMINPEDIDO), em reais.
+function planMinimumOrder(plan) {
+  const value = plan?.minOrder
+  return value !== null && value !== undefined && Number.isFinite(Number(value)) && Number(value) >= 0
+    ? money2(value) : DEFAULT_MINIMUM_ORDER
+}
+// Menor pedido minimo entre os planos liberados: e o que a barra do carrinho mostra.
+function lowestMinimumOrder(plans) {
+  const values = sellablePlans(plans).map(planMinimumOrder)
+  return values.length ? Math.min(...values) : DEFAULT_MINIMUM_ORDER
+}
+
 // Região de preço e planos do cliente vindos do WinThor. Sem condições sincronizadas
 // (cadastro em análise ou ainda sem CODCLI), o cliente não tem região e não vê preço.
 async function customerPricing(database, customer) {
@@ -844,11 +863,12 @@ async function customerPricing(database, customer) {
     [customer.id],
   )
   const row = result.rows[0]
-  const plans = (Array.isArray(row?.payment_plans) ? row.payment_plans : []).map((plan) => ({
+  const plans = sellablePlans(row?.payment_plans).map((plan) => ({
     code: String(plan.code),
     label: String(plan.label),
     priceTable: priceTableOf(plan.priceTable),
     days: Number.isFinite(Number(plan.days)) && plan.days !== null && plan.days !== undefined ? Number(plan.days) : null,
+    minOrder: planMinimumOrder(plan),
   }))
   const region = row?.price_region != null ? Number(row.price_region) : null
   const restrictedSupplierIds = (Array.isArray(row?.restricted_supplier_ids) ? row.restricted_supplier_ids : [])
@@ -900,8 +920,10 @@ async function staffProductPricing(database, productId) {
        CROSS JOIN LATERAL jsonb_array_elements(c.payment_plans) plan
        WHERE jsonb_typeof(c.payment_plans)='array'
          AND plan ? 'code' AND plan ? 'priceTable'
+         AND NOT (plan->>'code' = ANY($1::text[]))
          AND (plan->>'priceTable')::integer BETWEEN 1 AND 7
        ORDER BY label,code,price_table`,
+      [[...BLOCKED_PAYMENT_PLAN_CODES]],
     ),
   ])
   const plans = planResult.rows.length
@@ -1220,7 +1242,7 @@ async function activeCampaignOffers(database, productIds, customerExternalId = n
   return offers
 }
 
-// Só pedidos ainda em análise e sem NUMPED podem ser cancelados.
+// Sem NUMPED: so pedidos em analise. Com NUMPED: so Bloqueado (B) ou Liberado (L) no WinThor.
 // Cancela no WinThor pela API Omega. A posicao (so Bloqueado ou Liberado) e conferida no WinThor
 // na hora; montado/faturado e recusado la. 'already_cancelled' tambem conta como cancelado.
 async function cancelInWinthor(numped, customerExternalId, orderId, reason, { forCustomer = false } = {}) {
@@ -1322,7 +1344,8 @@ async function customerCreditSummary(database, customerId, { lock = false } = {}
     openOrdersAmount,
     pendingOrdersAmount,
     availableCredit: Math.max(0, money2(creditLimit - openTitlesAmount - openOrdersAmount - pendingOrdersAmount)),
-    paymentPlans: Array.isArray(row.payment_plans) ? row.payment_plans : [],
+    paymentPlans: sellablePlans(row.payment_plans).map((plan) => ({ ...plan, minOrder: planMinimumOrder(plan) })),
+    minimumOrder: lowestMinimumOrder(row.payment_plans),
     updatedAt: row.source_updated_at || row.updated_at,
   }
 }
@@ -2560,10 +2583,12 @@ app.post('/api/customer/quote', async (request, response, next) => {
       }
     }
     const available = quotes.filter((quote) => !quote.error).sort((a, b) => a.total - b.total)
-    const selected = requested ? quotes.find((quote) => quote.plan.code === requested) : available[0] || quotes[0]
+    // Sem plano escolhido: o de menor total entre os que atingem o proprio pedido minimo.
+    const reachable = available.filter((quote) => quote.subtotal >= quote.plan.minOrder)
+    const selected = requested ? quotes.find((quote) => quote.plan.code === requested) : reachable[0] || available[0] || quotes[0]
     if (selected.error) return response.status(selected.error.status).json({ message: selected.error.message })
     return response.json({
-      paymentPlan: { code: selected.plan.code, label: selected.plan.label },
+      paymentPlan: { code: selected.plan.code, label: selected.plan.label, minOrder: selected.plan.minOrder },
       items: selected.lines.map((line) => ({
         productId: Number(line.product.id), units: line.units, baseUnitPrice: line.baseUnitPrice,
         unitPrice: line.unitPrice, lineTotal: line.lineTotal, discountPercent: line.discountPercent, isGift: Boolean(line.isGift),
@@ -2572,7 +2597,10 @@ app.post('/api/customer/quote', async (request, response, next) => {
       subtotal: selected.subtotal,
       coupon: selected.coupon,
       total: selected.total,
-      planTotals: quotes.map((quote) => ({ code: quote.plan.code, label: quote.plan.label, total: quote.error ? null : quote.total })),
+      planTotals: quotes.map((quote) => ({
+        code: quote.plan.code, label: quote.plan.label, minOrder: quote.plan.minOrder,
+        subtotal: quote.error ? null : quote.subtotal, total: quote.error ? null : quote.total,
+      })),
     })
   } catch (error) {
     if (error instanceof RequestError) return response.status(error.status).json({ message: error.message })
@@ -3684,7 +3712,7 @@ app.get('/api/staff/abandoned-carts', requireTelevendasAccess, async (request, r
       grouped.get(id).push(item)
     }
     const output = carts.rows.map((cart) => {
-      const plans = Array.isArray(cart.payment_plans) ? cart.payment_plans : []
+      const plans = sellablePlans(cart.payment_plans)
       const tables = [...new Set(plans.map((plan) => priceTableOf(plan.priceTable)))]
       const cartPricing = { isContributionExempt: Boolean(cart.is_contribution_exempt) }
       const restricted = new Set((cart.restricted_supplier_ids || []).map(Number))
@@ -4533,9 +4561,15 @@ app.post('/api/orders', async (request, response, next) => {
     const { subtotal, total, coupon } = await applyCoupon(client, parsed.data.couponCode, priced.lines, request.customer.id, { lock: true })
     const { lines } = priced
 
-    if (subtotal < 200) {
+    // Pedido minimo do plano escolhido (PCPLPAG.VLMINPEDIDO), sobre o subtotal antes do cupom.
+    const minimumOrder = planMinimumOrder(selectedPlan)
+    if (subtotal < minimumOrder) {
       await client.query('ROLLBACK')
-      return response.status(400).json({ message: `O pedido mínimo é R$ 200,00. Adicione mais R$ ${(200 - subtotal).toFixed(2).replace('.', ',')}.` })
+      const brl = (value) => value.toFixed(2).replace('.', ',')
+      return response.status(400).json({
+        code: 'BELOW_PLAN_MINIMUM',
+        message: `O pedido mínimo no plano ${selectedPlan.label} é R$ ${brl(minimumOrder)}. Adicione mais R$ ${brl(minimumOrder - subtotal)} ou escolha outro plano.`,
+      })
     }
     if (total > conditions.availableCredit) {
       await client.query('ROLLBACK')

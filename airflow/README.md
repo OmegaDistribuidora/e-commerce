@@ -50,6 +50,8 @@ A carga de estoque e separada da carga completa para ser leve e frequente. Ela:
 6. rejeita cargas vazias ou parciais antes de alterar o banco;
 7. faz o checkout falhar de forma segura se o snapshot estiver ausente ou desatualizado.
 
+Depois do estoque, o mesmo job consulta `GET /api/integrations/customers/pending`: clientes aprovados nas últimas 24 horas que ainda não têm condições comerciais. Se houver algum, ele roda na hora a sincronização de condições comerciais e de preços por região (funções do `sync-ecommerce-winthor.py`), para os preços do cliente novo aparecerem em 1 a 2 minutos após o primeiro acesso. Sem clientes pendentes, o custo é uma única chamada HTTP.
+
 O agendamento aceita somente uma execucao ativa. Se uma leitura demorar mais que um minuto, a proxima nao concorre com ela. O checkout tambem desconta imediatamente os pedidos pendentes do proprio e-commerce; quando um pedido ainda sem NUMPED e cancelado, essa reserva local deixa de ser considerada na mesma transacao, sem aguardar a DAG.
 
 A filial de estoque do cliente segue, nesta ordem, `PCCLIENT.CODFILIALESTOQUE`, `PCCLIENT.CODFILIALNF`, a filial do representante em `PCUSUARI` e a filial do pedido mais recente. Somente os codigos 1 e 3 sao aceitos. Se o WinThor nao permitir determinar a filial com seguranca, o pedido nao e finalizado ate a proxima sincronizacao cadastral.
@@ -62,8 +64,10 @@ Cada cliente aprovado compra pelo preço da própria região e do plano de pagam
 
 - região = `PCCLIENT.NUMREGIAOCLI` ou, se vazia, `PCPRACA.NUMREGIAO` da praça do cliente;
 - bloqueio comercial = `PCCLIENT.BLOQUEIO`; somente `N` permite cotar e finalizar pedidos no e-commerce;
-- planos liberados = `PCPLPAGCLI` (CODCLI × CODPLPAG); sem linhas nela, vale o `PCCLIENT.CODPLPAG`. Só entram planos ativos (`PCPLPAG.STATUS = 'A'`) que não são bonificação/troca (`TIPOPRAZO <> 'B'`), com o nome de `PCPLPAG.DESCRICAO`;
+- planos liberados = `PCPLPAGCLI` (CODCLI × CODPLPAG); sem linhas nela, vale o `PCCLIENT.CODPLPAG`. Só entram planos ativos (`PCPLPAG.STATUS = 'A'`) que não são bonificação/troca (`TIPOPRAZO <> 'B'`), com o nome de `PCPLPAG.DESCRICAO`. O plano 54 (A VISTA DESCARREGO) é excluído para todos os clientes (`EXCLUDED_PLAN_CODES` no script);
+- pedido mínimo do plano = `PCPLPAG.VLMINPEDIDO`, enviado como `minOrder`;
 - coluna de preço = `PCPLPAG.NUMPR` do plano (1 a 7 → `PTABELA1` a `PTABELA7`);
+- prazo do plano = `PCPLPAG.NUMDIAS`, enviado como `days`. Prazo 0 é à vista, e o pedido vai ao WinThor com cobrança DH (Dinheiro); prazo maior que 0 vai com BK (Boleto);
 - o e-commerce guarda uma linha por região e produto (`region_prices`), e não por cliente, e só grava preços que mudaram;
 - o catálogo e a página do produto mostram o menor preço positivo entre as tabelas dos planos liberados;
 - para `IEENT = 'ISENTO'`, o backend aplica `PERACRESCISMOPF` conforme o `CODST` do produto, a `CODFILIALNF` do cliente e a UF de entrega; a regra é reaplicada no catálogo, favoritos, carrinho, orçamento e fechamento;

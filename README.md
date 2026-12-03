@@ -1,6 +1,8 @@
 # E-commerce Ômega Distribuidora
 
-Aplicação B2B responsiva com catálogo real, identificação de clientes, carrinho e solicitação de pedidos.
+Aplicação B2B responsiva com catálogo real, identificação de clientes, carrinho e pedidos integrados ao WinThor.
+
+> **Documentação completa de funcionamento:** [docs/README.md](docs/README.md). Lá estão a arquitetura, o acesso de clientes e perfis, as regras de preço, estoque e crédito, o ciclo do pedido, a integração com o WinThor e o guia de operação. Este arquivo cobre a instalação e a configuração.
 
 ## Rodar localmente
 
@@ -16,7 +18,7 @@ Para testar o login local com o cliente real Omega Matriz (`filial.dcliente`, CN
 - E-mail: `ecommerce@omegadistribuidora.com.br`
 - Senha: `Omega@2026`
 
-Visitantes podem navegar pelo catálogo. Os preços são enviados pela API somente para clientes autenticados, aprovados e com região e planos de pagamento já sincronizados do WinThor. O pedido mínimo é de R$ 200,00 e também é validado no servidor.
+Visitantes podem navegar pelo catálogo. Os preços são enviados pela API somente para clientes autenticados, aprovados e com região e planos de pagamento já sincronizados do WinThor. O pedido mínimo é o do plano de pagamento escolhido (`PCPLPAG.VLMINPEDIDO`), validado também no servidor; o carrinho mostra o menor mínimo entre os planos do cliente.
 
 Clientes autenticados podem favoritar produtos no catálogo. Os favoritos são persistidos no PostgreSQL por cliente e aparecem na aba **Favoritos** da área da conta; produtos inativos ou restritos para o cadastro não são retornados pela API.
 
@@ -78,7 +80,7 @@ Defina no serviço do e-commerce:
 - `ADMIN_PASSWORD` (obrigatória para criar o primeiro administrador)
 - `ADMIN_PASSWORD_RESET=true` (opcional; redefine a senha da conta `ADMIN_EMAIL` para `ADMIN_PASSWORD` na inicialização e encerra as sessões dela. Remova a variável depois do primeiro acesso)
 
-A conta inicial é criada apenas quando ainda não existe. Depois, o Administrador cria usuários Administradores, Comerciais ou de Marketing em `/gestao`. Somente Administradores criam usuários internos.
+A conta inicial é criada apenas quando ainda não existe. Depois, o Administrador cria usuários Administradores, Comerciais, de Marketing, de Televendas ou de Cobrança em `/gestao`. Somente Administradores criam usuários internos.
 
 ### Sincronização WinThor
 
@@ -92,9 +94,13 @@ O catálogo utiliza exclusivamente a hierarquia `Departamento → Seção → Pr
 
 Os perfis internos são:
 
-- `ADMIN`: acesso completo, clientes, pedidos, marketing e criação de usuários;
-- `COMERCIAL`: pedidos, aprovação/cadastro de clientes e configurações da própria conta;
-- `MARKETING`: banners, fotos de produtos, logos de fornecedores e configurações da própria conta.
+- `ADMIN`: acesso completo, clientes, pedidos, cupons, carrinhos abandonados, conteúdo da loja e criação de usuários;
+- `COMERCIAL`: pedidos (consulta, cancelamento e NUMPED manual), cupons, aprovação de clientes, campanhas e conteúdo da loja;
+- `MARKETING`: campanhas, banners, destaques, página institucional, fotos de produtos e logos de fornecedores;
+- `TELEVENDAS`: carrinhos abandonados dos clientes da própria carteira;
+- `COBRANCA`: consulta e aprovação de clientes.
+
+Detalhes em [docs/clientes-e-acesso.md](docs/clientes-e-acesso.md).
 
 ### Fotos de produtos e fornecedores
 
@@ -110,7 +116,8 @@ Validação local isolada (sem carregar `.env`, sem usar o banco de produção):
 
 - A região de preço vem de `PCCLIENT.NUMREGIAOCLI`; quando não informada, usa `PCPRACA.NUMREGIAO`.
 - Os planos liberados vêm de `PCPLPAGCLI`; se não houver registros para o cliente, usa-se `PCCLIENT.CODPLPAG`.
-- Entram somente planos ativos em `PCPLPAG` e que não sejam de bonificação/troca (`TIPOPRAZO <> 'B'`).
+- Entram somente planos ativos em `PCPLPAG` e que não sejam de bonificação/troca (`TIPOPRAZO <> 'B'`). O plano 54 (A VISTA DESCARREGO) nunca entra, para nenhum cliente.
+- Cada plano tem o seu pedido mínimo (`PCPLPAG.VLMINPEDIDO`).
 - `PCPLPAG.NUMPR` seleciona a coluna `PCTABPR.PTABELA1` a `PTABELA7`.
 - Catálogo e página do produto mostram o menor preço positivo entre os planos liberados. O checkout recalcula o pedido no backend para o plano escolhido.
 - Para clientes com `PCCLIENT.IEENT = 'ISENTO'`, o backend acrescenta ao preço o `PERACRESCISMOPF` ligado ao `CODST` do produto, considerando a filial fiscal do cliente e a UF de entrega.
@@ -119,20 +126,26 @@ Validação local isolada (sem carregar `.env`, sem usar o banco de produção):
 - Crédito disponível = `LIMCRED` − títulos em aberto − pedidos não faturados no WinThor − pedidos do e-commerce ainda não considerados pela última leitura do WinThor.
 - O checkout impede pedidos acima do crédito disponível.
 
-### Status dos pedidos no WinThor
+### Pedidos e integração com o WinThor
 
-Administradores e Comerciais liberam um pedido informando obrigatoriamente o `NUMPED`. O backend consulta a API Omega somente por HTTPS com `X-API-Key`; a credencial nunca é enviada ao navegador. Configure no Railway:
+Ao finalizar o pedido, o e-commerce o envia sozinho ao WinThor, em segundo plano, pela API Ômega (`/v1/winthor/pedidos/enviar`), que grava pela API oficial do WinThor (WTA). O cliente escolhe só o plano de pagamento: à vista entra com cobrança DH (Dinheiro) e a prazo com BK (Boleto). Itens grátis seguem num pedido de bonificação separado (tipo de venda 5, plano 8, cobrança BNF). Se o envio falhar, Administradores e Comerciais digitam o pedido no WinThor e informam o `NUMPED` na gestão.
+
+O cliente vê **Em análise**, **Liberado**, **Enviado**, **Entregue** ou **Cancelado** numa barra de progresso, com a previsão de entrega (DTENTREGA + 2 dias úteis) quando o pedido tem NUMPED. O painel interno também mostra a posição real do WinThor. O status é atualizado a cada 3 minutos; pedidos cancelados não são mais consultados.
+
+O cliente, Administradores e Comerciais podem cancelar pedidos sem NUMPED em análise ou com NUMPED nas posições Bloqueado (B) ou Liberado (L). O cancelamento é feito também no WinThor. Montado, faturado ou entregue não cancela pela loja.
+
+Configure no Railway:
 
 - `OMEGA_API_URL=https://apiomega.williamfmarinho.com.br`
-- `OMEGA_API_KEY` com a chave armazenada no `.env` da API Omega
+- `OMEGA_API_KEY` com a chave de leitura da API Ômega
+- `OMEGA_ORDER_API_KEY` com a chave exclusiva de pedidos (igual a `ORDER_API_KEY` no `.env` da API Ômega)
 - `ORDER_STATUS_CACHE_MINUTES=3`
 
-O cliente vê **Em análise**, **Liberado**, **Enviado** ou **Cancelado**, além da previsão de entrega (DTENTREGA + 2 dias úteis) quando o pedido tem NUMPED. O painel interno também mostra a posição real retornada pelo WinThor. A última resposta fica persistida no PostgreSQL por 3 minutos (pedidos cancelados não são mais consultados) e continua disponível durante indisponibilidades temporárias da API ou do WinThor.
-
-Enquanto o pedido está **Em análise** e ainda não tem `NUMPED`, ele pode ser cancelado pelo próprio cliente (Minha conta → Meus pedidos) ou por Administradores e Comerciais no painel de gestão. Pedido cancelado deixa de consumir o crédito do cliente e não pode mais ser vinculado ao WinThor. Depois de vinculado a um `NUMPED`, o cancelamento deve ser feito no WinThor.
+Regras completas em [docs/pedidos.md](docs/pedidos.md) e [docs/integracao-winthor.md](docs/integracao-winthor.md).
 
 ## Estrutura principal
 
+- `docs/`: documentação de funcionamento
 - `src/`: interface React/TypeScript
 - `server/index.js`: API HTTP
 - `server/schema.sql`: schema PostgreSQL

@@ -54,12 +54,12 @@ export type Product = {
 export type PricePlan = { code: string; label: string }
 
 export type OrderQuote = {
-  paymentPlan: PricePlan
+  paymentPlan: PricePlan & { minOrder?: number }
   items: Array<{ productId: number; units: number; baseUnitPrice: number; unitPrice: number; lineTotal: number; discountPercent: number; campaignCode: number | null; campaignDescription: string | null; isGift?: boolean }>
   total: number
   subtotal: number
   coupon: null | { code: string; description: string; discountType: 'fixed' | 'percent'; discountValue: number; eligibleSubtotal: number; discountAmount: number }
-  planTotals: Array<{ code: string; label: string; total: number | null }>
+  planTotals: Array<{ code: string; label: string; minOrder?: number; subtotal?: number | null; total: number | null }>
 }
 
 export type Coupon = {
@@ -230,7 +230,9 @@ export type CommercialConditions = {
   openOrdersAmount: number
   pendingOrdersAmount: number
   availableCredit: number
-  paymentPlans: Array<{ code: string; label: string; priceTable?: number }>
+  paymentPlans: Array<{ code: string; label: string; priceTable?: number; minOrder?: number }>
+  // Menor pedido minimo entre os planos liberados ao cliente.
+  minimumOrder?: number
   updatedAt: string | null
 }
 

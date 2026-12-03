@@ -109,7 +109,7 @@ def main() -> None:
 
 
 def sync_pending_customers() -> None:
-    """Libera os precos de clientes recem-cadastrados sem esperar a carga de 30 minutos.
+    """Libera os precos de clientes recem-cadastrados sem esperar a proxima carga de produtos e precos.
 
     So consulta o WinThor quando a API informa cliente aprovado ainda sem condicoes
     comerciais; nos demais minutos custa uma unica chamada HTTP.
@@ -139,7 +139,7 @@ def sync_pending_customers() -> None:
         int(os.getenv("ORACLE_FILIAL_PORT", "1521")),
         service_name=required("ORACLE_FILIAL_SERVICE"),
     )
-    # Mesma rotina da carga de 30 minutos: condicoes de todos os clientes aprovados e
+    # Mesma rotina da carga de produtos e precos: condicoes de todos os clientes aprovados e
     # precos de todas as regioes em uso (a carga de precos substitui o conjunto inteiro).
     regions = catalog.sync_customer_conditions(dsn, token)
     catalog.sync_region_prices(dsn, token, set(catalog.DEFAULT_PRICE_REGIONS) | regions)
@@ -149,5 +149,5 @@ if __name__ == "__main__":
     main()
     try:
         sync_pending_customers()
-    except Exception as error:  # o estoque ja foi gravado; a carga de 30 minutos cobre a falha
+    except Exception as error:  # o estoque ja foi gravado; a proxima carga de produtos e precos cobre a falha
         print(f"Aviso: condicoes de clientes novos nao sincronizadas agora: {error}")

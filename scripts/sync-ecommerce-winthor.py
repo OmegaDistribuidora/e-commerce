@@ -80,8 +80,14 @@ NON_DEBT_BILLING_CODES = ("DESD", "ESTR", "CANC", "DEVP", "DEVT", "BNF", "BNFT",
 OPEN_ORDER_POSITIONS = ("L", "M", "B", "P")
 # CONDVENDA 5=bonificacao e 10=transferencia nao geram titulo a receber.
 NON_RECEIVABLE_SALE_CONDITIONS = (5, 10)
-# Planos oferecidos no e-commerce: ativos (STATUS = 'A') e que não são bonificação/troca (TIPOPRAZO = 'B').
-SELLABLE_PLAN_FILTER = "NVL(status, 'X') = 'A' AND NVL(tipoprazo, 'N') <> 'B'"
+# Planos que nunca entram no e-commerce, para nenhum cliente (54 = A VISTA DESCARREGO, de descarrego e avarias).
+EXCLUDED_PLAN_CODES = (54,)
+# Planos oferecidos no e-commerce: ativos (STATUS = 'A'), que não são bonificação/troca (TIPOPRAZO = 'B')
+# e fora da lista de excluídos.
+SELLABLE_PLAN_FILTER = (
+    "NVL(status, 'X') = 'A' AND NVL(tipoprazo, 'N') <> 'B' "
+    f"AND codplpag NOT IN ({','.join(str(code) for code in EXCLUDED_PLAN_CODES)})"
+)
 
 # Regiões sempre enviadas: preço de referência para cadastros ainda sem condições sincronizadas
 # (Varejo usa a região 1 e Redes a região 12).
@@ -446,7 +452,7 @@ def sync_customer_conditions(dsn, token: str) -> set[int]:
     ) as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                f"""SELECT codplpag, descricao, numdias, numpr,
+                f"""SELECT codplpag, descricao, numdias, numpr, vlminpedido,
                            prazo1, prazo2, prazo3, prazo4, prazo5, prazo6,
                            prazo7, prazo8, prazo9, prazo10, prazo11, prazo12
                     FROM pcplpag
@@ -548,7 +554,7 @@ def sync_customer_conditions(dsn, token: str) -> set[int]:
 
     plan_map = {}
     for row in plan_rows:
-        code, description, num_days, price_table, *deadlines = row
+        code, description, num_days, price_table, min_order, *deadlines = row
         values = [int(number(value)) for value in deadlines if value is not None and number(value) > 0]
         if not values and number(num_days) >= 0:
             values = [int(number(num_days))]
@@ -558,6 +564,8 @@ def sync_customer_conditions(dsn, token: str) -> set[int]:
             "label": text(description) or automatic_label or f"Plano {int(code)}",
             "priceTable": table if 1 <= table <= 7 else 1,
             "days": int(number(num_days)) if num_days is not None else 0,
+            # Pedido minimo do plano (PCPLPAG.VLMINPEDIDO). Vazio: o e-commerce usa o minimo padrao.
+            "minOrder": round(number(min_order), 2) if min_order is not None else None,
         }
 
     conditions = []
@@ -608,7 +616,7 @@ def sync_customer_conditions(dsn, token: str) -> set[int]:
             "paymentPlans": [
                 # "days" = prazo medio: 0 e a vista (cobranca Dinheiro), acima de 0 e a prazo (Boleto).
                 {"code": str(value), "label": plan_map[value]["label"], "priceTable": plan_map[value]["priceTable"],
-                 "days": plan_map[value]["days"]}
+                 "days": plan_map[value]["days"], "minOrder": plan_map[value]["minOrder"]}
                 for value in unique_codes
             ],
             "sourceUpdatedAt": snapshot_at,

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   BadgePercent,
+  CircleAlert,
   CalendarDays,
   ChevronDown,
   ChevronLeft,
@@ -193,6 +194,10 @@ function StorePage({
   const [commercialConditions, setCommercialConditions] =
     useState<CommercialConditions | null>(null);
   const [quote, setQuote] = useState<OrderQuote | null>(null);
+  // Menor pedido minimo entre os planos do cliente (cada plano do WinThor tem o seu).
+  const [cartMinimumOrder, setCartMinimumOrder] = useState(200);
+  // Aviso quando o plano escolhido no fechamento exige um pedido minimo maior que o carrinho.
+  const [minimumAlert, setMinimumAlert] = useState<{ plan: string; minimum: number; missing: number } | null>(null);
   const [couponDraft, setCouponDraft] = useState("");
   const [appliedCouponCode, setAppliedCouponCode] = useState("");
   const [quoting, setQuoting] = useState(false);
@@ -240,6 +245,19 @@ function StorePage({
       })
       .finally(() => setAuthReady(true));
   }, []);
+
+  // O pedido minimo depende do plano de pagamento: a barra do carrinho usa o menor entre os
+  // planos liberados ao cliente. O plano escolhido no fechamento e conferido de novo.
+  useEffect(() => {
+    if (!customer?.canOrder || customer.pricesPending) return;
+    authenticatedFetch("/api/customer/commercial-conditions")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: CommercialConditions | null) => {
+        if (data && Number.isFinite(Number(data.minimumOrder)))
+          setCartMinimumOrder(Number(data.minimumOrder));
+      })
+      .catch(() => undefined);
+  }, [customer?.id, customer?.canOrder, customer?.pricesPending]);
 
   // Logo após o primeiro acesso as condições comerciais ainda estão chegando do WinThor
   // (cerca de 1 minuto). Consulta a conta até liberar e recarrega a loja com os preços.
@@ -664,7 +682,7 @@ function StorePage({
         item.quantity,
     0,
   );
-  const minimumOrder = 200;
+  const minimumOrder = cartMinimumOrder;
   const checkoutTotal = quote?.total ?? cartTotal;
   const minimumRemaining = Math.max(0, minimumOrder - cartTotal);
   const minimumProgress = Math.min(100, (cartTotal / minimumOrder) * 100);
@@ -1051,10 +1069,17 @@ function StorePage({
           })),
         }),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message);
+      const data: OrderQuote = await response.json();
+      if (!response.ok) throw new Error((data as unknown as { message: string }).message);
       setQuote(data);
       setAppliedCouponCode(couponCode);
+      const planMinimum = Number(data.paymentPlan.minOrder ?? minimumOrder);
+      if (data.subtotal < planMinimum)
+        setMinimumAlert({
+          plan: data.paymentPlan.label,
+          minimum: planMinimum,
+          missing: planMinimum - data.subtotal,
+        });
     } catch (error) {
       setQuote(null);
       setOrderError(
@@ -1090,6 +1115,8 @@ function StorePage({
       const data = await response.json();
       if (!response.ok) throw new Error(data.message);
       setCommercialConditions(data);
+      if (Number.isFinite(Number(data.minimumOrder)))
+        setCartMinimumOrder(Number(data.minimumOrder));
       setQuote(null);
       setCouponDraft("");
       setAppliedCouponCode("");
@@ -2283,6 +2310,7 @@ function StorePage({
                     quote?.planTotals ??
                     commercialConditions.paymentPlans.map((plan) => ({
                       ...plan,
+                      subtotal: null,
                       total: null,
                     }))
                   ).map((plan) => (
@@ -2297,6 +2325,11 @@ function StorePage({
                         : quote
                           ? " · indisponível"
                           : ""}
+                      {plan.minOrder !== undefined &&
+                      plan.subtotal != null &&
+                      plan.subtotal < plan.minOrder
+                        ? ` · mínimo ${money.format(plan.minOrder)}`
+                        : ""}
                     </option>
                   ))}
                 </select>
@@ -2351,6 +2384,15 @@ function StorePage({
                   rows={3}
                 />
               </label>
+              {quote &&
+                quote.subtotal < (quote.paymentPlan.minOrder ?? minimumOrder) && (
+                  <span className="field-error">
+                    O pedido mínimo no plano {quote.paymentPlan.label} é{" "}
+                    {money.format(quote.paymentPlan.minOrder ?? minimumOrder)}.
+                    Escolha outro plano ou volte ao carrinho para adicionar
+                    mais itens.
+                  </span>
+                )}
               {orderError && <span className="field-error">{orderError}</span>}
               <div className="checkout-total">
                 {quote?.coupon && <small>Subtotal {money.format(quote.subtotal)} · desconto {money.format(quote.coupon.discountAmount)}</small>}
@@ -2370,7 +2412,8 @@ function StorePage({
                   sendingOrder ||
                   quoting ||
                   !quote ||
-                  (quote?.subtotal ?? checkoutTotal) < minimumOrder ||
+                  (quote?.subtotal ?? checkoutTotal) <
+                    (quote?.paymentPlan.minOrder ?? minimumOrder) ||
                   checkoutTotal > commercialConditions.availableCredit ||
                   commercialConditions.paymentPlans.length === 0
                 }
@@ -2384,6 +2427,47 @@ function StorePage({
                 )}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {minimumAlert && checkoutOpen && (
+        <div
+          className="overlay modal-overlay minimum-alert-overlay"
+          onMouseDown={() => setMinimumAlert(null)}
+        >
+          <div
+            className="success-modal minimum-alert-modal"
+            role="alertdialog"
+            aria-labelledby="minimum-alert-title"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <span>
+              <CircleAlert />
+            </span>
+            <h2 id="minimum-alert-title">Pedido mínimo não atingido</h2>
+            <p>
+              O plano <strong>{minimumAlert.plan}</strong> exige um pedido
+              mínimo de <strong>{money.format(minimumAlert.minimum)}</strong>.
+              Adicione mais {money.format(minimumAlert.missing)} em produtos ou
+              escolha outro plano de pagamento.
+            </p>
+            <button
+              className="primary-button"
+              onClick={() => {
+                setMinimumAlert(null);
+                setCheckoutOpen(false);
+                setCartOpen(true);
+              }}
+            >
+              Voltar ao carrinho
+            </button>
+            <button
+              className="secondary-button"
+              onClick={() => setMinimumAlert(null)}
+            >
+              Escolher outro plano
+            </button>
           </div>
         </div>
       )}
