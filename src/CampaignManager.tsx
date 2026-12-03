@@ -53,6 +53,7 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
   const values = stage === 'scope' ? editing?.targetValues || [] : stage === 'rewards'
     ? (editing?.rewardItems || []).map((item) => item.code) : stage === 'clients' ? editing?.allowedCustomerIds || [] : editing?.allowedCities || []
   const selected = new Set(values.map(String))
+  const selectedClientCodes = (editing?.allowedCustomerIds || []).join(',')
   const localOptions = useMemo<Option[]>(() => {
     if (!editing) return []
     if (stage === 'scope' && editing.scopeType === 'suppliers') return suppliers.map((item) => ({ value: String(item.id), label: item.name, detail: `Cód. ${item.id}` }))
@@ -62,12 +63,47 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
   }, [editing?.scopeType, stage, products, suppliers, departments])
   const options = useMemo(() => {
     const term = search.trim().toLocaleLowerCase('pt-BR')
-    const source = stage === 'clients' || stage === 'cities' ? remoteOptions : localOptions
+    const source: Option[] = stage === 'clients'
+      ? [...remoteOptions, ...(editing?.allowedCustomerIds || []).filter((code) => !remoteOptions.some((option) => option.value === String(code))).map((code) => ({ value: String(code), label: selectedNames[String(code)] || `Cliente ${code}` }))]
+      : stage === 'cities'
+        ? [...remoteOptions, ...(editing?.allowedCities || []).filter((city) => !remoteOptions.some((option) => option.value === city)).map((city) => ({ value: city, label: city }))]
+        : localOptions
     return source.filter((option) => !term || `${option.value} ${option.label} ${option.detail || ''}`.toLocaleLowerCase('pt-BR').includes(term))
       .sort((a, b) => Number(selected.has(b.value)) - Number(selected.has(a.value)) || a.label.localeCompare(b.label, 'pt-BR'))
-  }, [stage, search, remoteOptions, localOptions, values.join(',')])
+  }, [stage, search, remoteOptions, localOptions, values.join(','), selectedNames])
+
+  const labelFor = (kind: 'scope' | 'rewards' | 'clients' | 'cities', value: string) => {
+    if (kind === 'cities') return value
+    if (kind === 'clients') return selectedNames[value] || `Cliente ${value}`
+    if (kind === 'rewards' || editing?.scopeType === 'products') {
+      const product = products.find((item) => String(item.code) === value)
+      return product ? `${product.name} (cód. ${value})` : `Produto ${value} (indisponível)`
+    }
+    if (editing?.scopeType === 'suppliers') {
+      const supplier = suppliers.find((item) => String(item.id) === value)
+      return supplier ? `${supplier.name} (cód. ${value})` : `Fornecedor ${value} (indisponível)`
+    }
+    const section = departments.flatMap((department) => department.sections).find((item) => String(item.code) === value)
+    return section ? `${formatCatalogName(section.name)} (cód. ${value})` : `Seção ${value} (indisponível)`
+  }
 
   useEffect(() => { if (optionsRef.current) optionsRef.current.scrollTop = 0 }, [stage, search])
+
+  useEffect(() => {
+    if (stage !== 'clients' || !selectedClientCodes) return
+    let active = true
+    const codes = selectedClientCodes.split(',')
+    Promise.all(Array.from({ length: Math.ceil(codes.length / 100) }, (_, index) =>
+      authenticatedFetch(`/api/staff/campaigns/options?kind=clients&codes=${codes.slice(index * 100, index * 100 + 100).join(',')}`)
+        .then(async (response) => {
+          if (!response.ok) throw new Error('Não foi possível consultar os clientes selecionados.')
+          return (await response.json()).options as { code: number; name: string }[]
+        }),
+    )).then((batches) => {
+      if (active) setSelectedNames((current) => ({ ...current, ...Object.fromEntries(batches.flat().map((item) => [String(item.code), item.name])) }))
+    }).catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : 'Não foi possível consultar os clientes selecionados.') })
+    return () => { active = false }
+  }, [stage, selectedClientCodes])
 
   useEffect(() => {
     if (stage !== 'clients' && stage !== 'cities') return
@@ -145,15 +181,15 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível salvar a campanha.') }
     finally { setLoading(false) }
   }
-  async function deactivate() {
-    if (!editing?.id || !window.confirm(`Desativar a campanha ${editing.name}?`)) return
+  async function deleteCampaign() {
+    if (!editing?.id || !window.confirm(`Excluir permanentemente a campanha ${editing.name}? Esta ação não pode ser desfeita.`)) return
     setLoading(true); setError('')
     try {
       const response = await authenticatedFetch(`/api/staff/campaigns/${editing.id}`, { method: 'DELETE' })
       if (!response.ok) throw new Error((await response.json()).message)
-      onChange(campaigns.map((campaign) => campaign.id === editing.id ? { ...campaign, active: false } : campaign))
-      setEditing(null); setNotice('Campanha desativada.')
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível desativar.') }
+      onChange(campaigns.filter((campaign) => campaign.id !== editing.id))
+      setEditing(null); setNotice('Campanha excluída.')
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível excluir a campanha.') }
     finally { setLoading(false) }
   }
 
@@ -175,9 +211,9 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
         </>}
         {['scope', 'rewards', 'clients', 'cities'].includes(stage) && <><h3>{stage === 'scope' ? `Selecione ${editing.scopeType === 'products' ? 'os produtos' : editing.scopeType === 'sections' ? 'as seções' : 'os fornecedores'}` : stage === 'rewards' ? 'Selecione os produtos gratuitos' : stage === 'clients' ? 'Selecione os clientes' : 'Selecione as cidades'}</h3><p className="campaign-picker-intro">{stage === 'clients' ? 'Pesquise pelo código ou nome. A busca inclui clientes sem acesso à loja.' : 'Você pode buscar e selecionar todos os resultados de uma vez.'}</p><div className="campaign-picker-toolbar"><label className="coupon-search"><Search /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={stage === 'clients' ? 'Buscar cliente por código ou nome' : 'Buscar por nome ou código'} /></label><button className="picker-select-all" onClick={selectFiltered} disabled={!options.length}>{options.length && options.every((option) => selected.has(option.value)) ? 'Desmarcar resultados' : 'Selecionar todos os resultados'} <small>({options.length})</small></button></div><div className="campaign-selected">{[...selected].map((value) => <button key={value} onClick={() => toggle({ value, label: selectedNames[value] || value })}>{selectedNames[value] || value} <X size={13} /></button>)}</div><div className="campaign-options" ref={optionsRef}>{options.map((option) => <label key={option.value}><input type="checkbox" checked={selected.has(option.value)} onChange={() => toggle(option)} /><span><b>{option.label}</b><small>{option.detail}</small></span>{selected.has(option.value) && <Check size={16} />}</label>)}</div></>}
         {stage === 'rewards' && Boolean(editing.rewardItems?.length) && <div className="campaign-reward-quantities"><h4>Quantidade gratuita de cada produto</h4>{editing.rewardItems?.map((reward) => <label key={reward.code}><span>{selectedNames[String(reward.code)] || products.find((item) => item.code === reward.code)?.name || `Produto ${reward.code}`}</span><input type="number" min="1" max="100000" step="1" value={reward.quantity} onChange={(event) => update({ rewardItems: editing.rewardItems?.map((item) => item.code === reward.code ? { ...item, quantity: Number(event.target.value) } : item) })} /><small>unidades grátis</small></label>)}</div>}
-        {stage === 'review' && <div className="campaign-review"><h3>Confira a campanha</h3><dl><div><dt>Campanha</dt><dd>{editing.name}</dd></div><div><dt>Regra</dt><dd>{labelForRule(editing)}</dd></div><div><dt>Participantes</dt><dd>{editing.targetValues?.length} {editing.scopeType === 'products' ? 'produtos' : editing.scopeType === 'sections' ? 'seções' : 'fornecedores'}</dd></div><div><dt>Mínimo</dt><dd>{editing.ruleType === 'buy_get' ? editing.buyQuantity : editing.thresholdQuantity} {editing.thresholdBasis === 'boxes' ? 'caixas completas' : 'unidades somadas'}</dd></div>{editing.ruleType === 'buy_get' && <><div><dt>Brindes</dt><dd>{editing.rewardItems?.map((item) => `${item.quantity} un. do produto ${item.code}`).join(', ')}</dd></div><div><dt>Repetição</dt><dd>{editing.allowRepeat ? 'A cada X produtos comprados' : 'Uma vez por pedido'}</dd></div></>}<div><dt>Clientes</dt><dd>{restrictClients ? editing.allowedCustomerIds?.length : 'Todos'}</dd></div><div><dt>Cidades</dt><dd>{restrictCities ? editing.allowedCities?.length : 'Todas'}</dd></div><div><dt>Período</dt><dd>{editing.startsOn} a {editing.endsOn}</dd></div></dl></div>}
+        {stage === 'review' && <div className="campaign-review"><h3>Confira a campanha</h3><dl><div><dt>Campanha</dt><dd>{editing.name}</dd></div><div><dt>Regra</dt><dd>{labelForRule(editing)}</dd></div><div><dt>Participantes</dt><dd className="campaign-review-list">{editing.targetValues?.map((value) => <span key={value}>{labelFor('scope', String(value))}</span>)}</dd></div><div><dt>Mínimo</dt><dd>{editing.ruleType === 'buy_get' ? editing.buyQuantity : editing.thresholdQuantity} {editing.thresholdBasis === 'boxes' ? 'caixas completas' : 'unidades somadas'}</dd></div>{editing.ruleType === 'buy_get' && <><div><dt>Brindes</dt><dd className="campaign-review-list">{editing.rewardItems?.map((item) => <span key={item.code}>{item.quantity} un. de {labelFor('rewards', String(item.code))}</span>)}</dd></div><div><dt>Repetição</dt><dd>{editing.allowRepeat ? 'A cada X produtos comprados' : 'Uma vez por pedido'}</dd></div></>}<div><dt>Clientes</dt><dd className="campaign-review-list">{restrictClients ? editing.allowedCustomerIds?.map((value) => <span key={value}>{labelFor('clients', String(value))} · cód. {value}</span>) : 'Todos'}</dd></div><div><dt>Cidades</dt><dd className="campaign-review-list">{restrictCities ? editing.allowedCities?.map((value) => <span key={value}>{value}</span>) : 'Todas'}</dd></div><div><dt>Período</dt><dd>{editing.startsOn} a {editing.endsOn}</dd></div></dl></div>}
         {error && <div className="staff-alert error">{error}</div>}
-      </div><footer className="banner-modal-actions">{editing.id ? <button className="banner-delete-button" onClick={deactivate} disabled={loading}><Trash2 /> Desativar</button> : <span />}{stageIndex > 0 && <button className="secondary-button" onClick={() => { setError(''); setSearch(''); setStageIndex(stageIndex - 1) }}><ArrowLeft /> Voltar</button>}{stage === 'review' ? <button className="primary-button" onClick={save} disabled={loading}>{loading ? <LoaderCircle className="spin" /> : <Check />} Salvar campanha</button> : <button className="primary-button" onClick={nextStage}>Avançar <ArrowRight /></button>}</footer>
+      </div><footer className="banner-modal-actions">{editing.id ? <button className="banner-delete-button" onClick={deleteCampaign} disabled={loading}><Trash2 /> Deletar campanha</button> : <span />}{stageIndex > 0 && <button className="secondary-button" onClick={() => { setError(''); setSearch(''); setStageIndex(stageIndex - 1) }}><ArrowLeft /> Voltar</button>}{stage === 'review' ? <button className="primary-button" onClick={save} disabled={loading}>{loading ? <LoaderCircle className="spin" /> : <Check />} Salvar campanha</button> : <button className="primary-button" onClick={nextStage}>Avançar <ArrowRight /></button>}</footer>
     </div></div>}
   </section>
 }

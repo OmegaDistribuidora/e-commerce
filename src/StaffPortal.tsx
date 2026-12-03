@@ -2092,6 +2092,18 @@ function BannerEditorModal({
         search,
       ),
   );
+  const selectedDestinationCodes = new Set(banner.destinationValues);
+  const selectedFirst = <T extends { code?: number; id?: number }>(items: T[]) =>
+    [...items].sort((a, b) => Number(selectedDestinationCodes.has(b.code ?? b.id ?? -1)) - Number(selectedDestinationCodes.has(a.code ?? a.id ?? -1)));
+  const showSelected = (code: number) => selectedDestinationCodes.has(code);
+  const displayedSections = selectedFirst(sectionOptions.filter((item) => showSelected(item.code) || filteredSections.includes(item)));
+  const displayedSuppliers = selectedFirst(suppliers.filter((item) => showSelected(item.id) || filteredSuppliers.includes(item)));
+  const displayedProducts = selectedFirst(products.filter((item) => showSelected(item.code) || filteredProducts.includes(item)));
+  const displayedCampaigns = selectedFirst(campaigns.filter((item) => showSelected(item.code) || filteredCampaigns.includes(item)));
+  const availableDestinationCodes = new Set(banner.destinationType === 'sections' ? sectionOptions.map((item) => item.code)
+    : banner.destinationType === 'suppliers' ? suppliers.map((item) => item.id)
+      : banner.destinationType === 'products' ? products.map((item) => item.code) : campaigns.map((item) => item.code));
+  const unavailableDestinations = banner.destinationValues.filter((code) => !availableDestinationCodes.has(code));
   const filteredDestinationCodes = banner.destinationType === "sections"
     ? filteredSections.map((section) => section.code)
     : banner.destinationType === "suppliers"
@@ -2100,7 +2112,6 @@ function BannerEditorModal({
         ? filteredProducts.map((product) => product.code)
         : [];
   const uniqueFilteredCodes = [...new Set(filteredDestinationCodes)];
-  const selectedDestinationCodes = new Set(banner.destinationValues);
   const allFilteredDestinationsSelected = uniqueFilteredCodes.length > 0 &&
     uniqueFilteredCodes.every((code) => selectedDestinationCodes.has(code));
   const toggleFilteredDestinations = () => {
@@ -2299,8 +2310,14 @@ function BannerEditorModal({
                 </div>
               )}
               <div>
+                {unavailableDestinations.map((code) => (
+                  <label key={`missing-${code}`} className="banner-missing-option">
+                    <input type="checkbox" checked onChange={() => toggleDestination(code)} />
+                    <span><b>Código {code}</b><small>Não disponível no catálogo · desmarque para remover</small></span>
+                  </label>
+                ))}
                 {banner.destinationType === "sections" &&
-                  filteredSections.map((section) => (
+                  displayedSections.map((section) => (
                     <label key={`${section.departmentName}-${section.code}`}>
                       <input
                         type="checkbox"
@@ -2319,7 +2336,7 @@ function BannerEditorModal({
                     </label>
                   ))}
                 {banner.destinationType === "suppliers" &&
-                  filteredSuppliers.map((supplier) => (
+                  displayedSuppliers.map((supplier) => (
                     <label key={supplier.id}>
                       <input
                         type="checkbox"
@@ -2335,7 +2352,7 @@ function BannerEditorModal({
                     </label>
                   ))}
                 {banner.destinationType === "products" &&
-                  filteredProducts.slice(0, 250).map((product) => (
+                  displayedProducts.slice(0, Math.max(250, banner.destinationValues.length)).map((product) => (
                     <label key={product.id} className="banner-product-option">
                       <input
                         type="checkbox"
@@ -2361,7 +2378,7 @@ function BannerEditorModal({
                     </label>
                   ))}
                 {banner.destinationType === "campaigns" &&
-                  filteredCampaigns.map((campaign) => (
+                  displayedCampaigns.map((campaign) => (
                     <label key={campaign.code}>
                       <input
                         type="radio"

@@ -57,6 +57,18 @@ export function registerCampaignRoutes(app, pool, requireMarketingAccess) {
       const kind = String(request.query.kind || '')
       const q = String(request.query.q || '').trim().slice(0, 100)
       if (kind === 'clients') {
+        const codes = String(request.query.codes || '').split(',').filter(Boolean)
+        if (codes.length) {
+          if (codes.length > 100 || codes.some((code) => !/^\d{1,10}$/.test(code) || Number(code) < 1)) {
+            return response.status(400).json({ message: 'Lista de clientes inválida.' })
+          }
+          const rows = await sourceQuery(
+            `SELECT DISTINCT ON (codcli) codcli AS code, COALESCE(NULLIF(fantasia,''),cliente) AS name, cidade AS city
+             FROM filial.dcliente WHERE codcli=ANY(%s::int[]) ORDER BY codcli,name LIMIT 100`,
+            [codes.map(Number)], 100,
+          )
+          return response.json({ options: rows.map((row) => ({ code: Number(row.code), name: row.name, city: row.city })) })
+        }
         if (q.length < 2) return response.json({ options: [] })
         const exactCode = /^\d+$/.test(q) ? Number(q) : -1
         const rows = await sourceQuery(
@@ -145,7 +157,7 @@ export function registerCampaignRoutes(app, pool, requireMarketingAccess) {
   app.put('/api/staff/campaigns/:id', requireMarketingAccess, save)
   app.delete('/api/staff/campaigns/:id', requireMarketingAccess, async (request, response, next) => {
     try {
-      const result = await pool.query("UPDATE discount_campaigns SET active=FALSE,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND origin='ecommerce' RETURNING id", [request.params.id])
+      const result = await pool.query("DELETE FROM discount_campaigns WHERE id=$1 AND origin='ecommerce' RETURNING id", [request.params.id])
       return result.rowCount ? response.status(204).end() : response.status(404).json({ message: 'Campanha não encontrada.' })
     } catch (error) { return next(error) }
   })
