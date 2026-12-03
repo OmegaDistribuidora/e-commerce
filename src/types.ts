@@ -300,7 +300,6 @@ export type Order = {
   parentNumber?: string | null
   sendStatus?: string
   sendError?: string
-  canSendToWinthor?: boolean
   total: number
   coupon?: null | { code: string; description: string; discountAmount: number }
   notes: string

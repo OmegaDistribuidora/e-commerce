@@ -27,7 +27,6 @@ import {
   Plus,
   Save,
   Search,
-  Send,
   Star,
   ShieldCheck,
   Tag,
@@ -804,53 +803,6 @@ export default function StaffPortal() {
     }
   }
 
-  async function sendStaffOrder(order: Order) {
-    const customerName = order.customer.tradeName || order.customer.legalName;
-    const itemLines = order.items
-      .map((item) => `• ${item.units} x ${item.name}`)
-      .join("\n");
-    const summary = order.isBonus
-      ? `Enviar a BONIFICAÇÃO de ${customerName} ao WinThor?\n\n${itemLines}\n\nEntra com tipo de venda 5, plano Bonificação e cobrança BNF.`
-      : `Enviar o pedido de ${customerName} ao WinThor?\n\n${[order.chargingLabel, order.paymentPlanLabel || order.paymentPlan].filter(Boolean).join(" · ")}\nTotal: ${money.format(order.total)}\n\n${itemLines}\n\nSe houver bonificação ligada a ele, ela é enviada logo em seguida.`;
-    if (!window.confirm(summary)) return;
-    setLoading(true);
-    setError("");
-    setNotice("");
-    try {
-      const data = await api<{
-        numped: number;
-        bonusNumped: number | null;
-        bonusError: string;
-        orders: Order[];
-      }>(`/api/staff/orders/${order.id}/send-winthor`, { method: "POST" });
-      setOrders((current) =>
-        current.map(
-          (item) => data.orders.find((updated) => updated.id === item.id) || item,
-        ),
-      );
-      setNotice(
-        [
-          `Pedido enviado ao WinThor: NUMPED ${data.numped}.`,
-          data.bonusNumped ? `Bonificação: NUMPED ${data.bonusNumped}.` : "",
-          data.bonusError ? `A bonificação não foi enviada: ${data.bonusError}` : "",
-        ]
-          .filter(Boolean)
-          .join(" "),
-      );
-    } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Não foi possível enviar o pedido ao WinThor.",
-      );
-      void api<{ orders: Order[] }>("/api/staff/orders")
-        .then((data) => setOrders(data.orders))
-        .catch(() => undefined);
-    } finally {
-      setLoading(false);
-    }
-  }
-
   async function cancelStaffOrder(order: Order) {
     if (
       !window.confirm(
@@ -1222,7 +1174,6 @@ export default function StaffPortal() {
                   order={order}
                   loading={loading}
                   onLink={linkWinthorOrder}
-                  onSend={sendStaffOrder}
                   onCancel={cancelStaffOrder}
                 />
               ))
@@ -1871,13 +1822,11 @@ function StaffOrderCard({
   order,
   loading,
   onLink,
-  onSend,
   onCancel,
 }: {
   order: Order;
   loading: boolean;
   onLink: (event: React.FormEvent<HTMLFormElement>, order: Order) => void;
-  onSend: (order: Order) => void;
   onCancel: (order: Order) => void;
 }) {
   return (
@@ -1946,27 +1895,22 @@ function StaffOrderCard({
         ) : (
           <div className="winthor-order-box">
             <b>Liberação do pedido</b>
-            {order.canSendToWinthor && (
-              <button
-                type="button"
-                className="winthor-send-button"
-                disabled={loading || order.sendStatus === "sending"}
-                onClick={() => onSend(order)}
-              >
-                {loading || order.sendStatus === "sending" ? (
-                  <LoaderCircle className="spin" />
-                ) : (
-                  <>
-                    <Send /> Enviar ao WinThor
-                  </>
-                )}
-              </button>
+            {order.sendStatus === "sending" && (
+              <small className="winthor-send-info">
+                <LoaderCircle className="spin" /> Enviando ao WinThor...
+              </small>
             )}
             {order.sendStatus === "error" && order.sendError && (
               <small className="winthor-send-error">
-                Último envio falhou: {order.sendError}
+                O envio automático ao WinThor falhou: {order.sendError} Digite o
+                pedido no WinThor e informe o NUMPED abaixo.
               </small>
             )}
+            {order.sendStatus === "sent" ? (
+              <small className="winthor-send-info">
+                <ClipboardCheck /> Integrado automaticamente ao WinThor.
+              </small>
+            ) : (
             <form onSubmit={(event) => onLink(event, order)}>
               <input
                 name="winthorOrderNumber"
@@ -1989,6 +1933,7 @@ function StaffOrderCard({
                 )}
               </button>
             </form>
+            )}
             {order.winthorOrderNumber && (
               <small>
                 NUMPED {order.winthorOrderNumber}

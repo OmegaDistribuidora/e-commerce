@@ -697,7 +697,7 @@ async function listOrders(whereClause = '', params = []) {
     releasedAt: order.winthor_released_at || null,
     invoicedAt: order.winthor_invoiced_at || null,
     enteredAt: order.winthor_entered_at,
-    enteredBy: order.winthor_entered_by_name || '',
+    enteredBy: order.winthor_entered_by_name || (order.winthor_send_status === 'sent' ? 'Integração automática' : ''),
     paymentPlan: order.payment_plan_label || order.payment_plan,
     paymentPlanLabel: order.payment_plan_label || '',
     chargingCode: order.charging_code || '',
@@ -711,14 +711,14 @@ async function listOrders(whereClause = '', params = []) {
     cancelledBy: order.cancelled_by || '',
     sendStatus: order.winthor_send_status || '',
     sendError: order.winthor_send_error || '',
-    // Envio assistido: pedido em analise, sem NUMPED, com plano numerico e cobranca definida.
-    // A bonificacao so depois que o pedido de origem tiver NUMPED.
-    canSendToWinthor: order.status === 'analysis' && order.winthor_order_number == null
-      && (Number(order.sale_type) === 5
-        ? order.parent_winthor_order_number != null
-        : Boolean(order.charging_code) && /^\d+$/.test(String(order.payment_plan))),
     // A bonificacao acompanha o pedido pago: e cancelada junto com ele, nunca sozinha.
-    canCancel: order.status === 'analysis' && order.winthor_order_number == null && Number(order.sale_type) !== 5,
+    // Sem NUMPED: so em analise. Com NUMPED: so Bloqueado (B) ou Liberado (L) no WinThor; a posicao
+    // e conferida de novo no WinThor na hora do cancelamento.
+    canCancel: Number(order.sale_type) !== 5 && order.winthor_send_status !== 'sending' && (
+      order.winthor_order_number == null
+        ? order.status === 'analysis'
+        : ['analysis', 'released'].includes(order.status)
+          && (!order.winthor_status_code || ['B', 'L'].includes(String(order.winthor_status_code).trim().toUpperCase()))),
     customer: {
       id: Number(order.customer_id), legalName: order.legal_name, tradeName: order.trade_name,
       document: order.document, email: order.email, phone: order.phone,
@@ -1220,45 +1220,78 @@ async function activeCampaignOffers(database, productIds, customerExternalId = n
 }
 
 // Só pedidos ainda em análise e sem NUMPED podem ser cancelados.
-async function cancelOrder(orderId, { customerId = null, cancelledBy }) {
-  const ownerClause = customerId ? ' AND customer_id=$3' : ''
-  const params = customerId ? [orderId, cancelledBy, customerId] : [orderId, cancelledBy]
+// Cancela no WinThor pela API Omega. A posicao (so Bloqueado ou Liberado) e conferida no WinThor
+// na hora; montado/faturado e recusado la. 'already_cancelled' tambem conta como cancelado.
+async function cancelInWinthor(numped, customerExternalId, orderId, reason, { forCustomer = false } = {}) {
+  try {
+    return await postOmegaOrderAction('/v1/winthor/pedidos/cancelar', {
+      numped: Number(numped), customerId: Number(customerExternalId), hubId: `ECOMMERCE-${orderId}`, reason,
+    })
+  } catch (error) {
+    if (!(error instanceof RequestError) || !forCustomer) throw error
+    // Para o cliente, mensagens claras; a gestao recebe o motivo tecnico do WinThor.
+    throw new RequestError('Não foi possível cancelar este pedido. Fale com a equipe Ômega.', error.status)
+  }
+}
+
+async function markOrderCancelled(orderId, cancelledBy) {
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
     const result = await client.query(
       `UPDATE orders SET status='cancelled', cancelled_at=CURRENT_TIMESTAMP, cancelled_by=$2, updated_at=CURRENT_TIMESTAMP
-       WHERE id=$1${ownerClause} AND status='analysis' AND winthor_order_number IS NULL AND sale_type<>5
-       RETURNING id`, params,
+       WHERE id=$1 AND status<>'cancelled' RETURNING id, sale_type`,
+      [orderId, cancelledBy],
     )
-    if (result.rows.length) {
-      await client.query(
-        `UPDATE orders SET status='cancelled', cancelled_at=CURRENT_TIMESTAMP, cancelled_by=$2, updated_at=CURRENT_TIMESTAMP
-         WHERE parent_order_id=$1 AND status='analysis' AND winthor_order_number IS NULL`,
-        [orderId, cancelledBy],
-      )
-      await queueOrderStage(client, orderId, 'cancelled')
-      await client.query('COMMIT')
-      return
-    }
-    await client.query('ROLLBACK')
+    if (result.rows.length && Number(result.rows[0].sale_type) !== 5) await queueOrderStage(client, orderId, 'cancelled')
+    await client.query('COMMIT')
   } catch (error) {
     await client.query('ROLLBACK')
     throw error
   } finally { client.release() }
-  const current = await pool.query(
-    `SELECT status, winthor_order_number, sale_type FROM orders WHERE id=$1${customerId ? ' AND customer_id=$2' : ''}`,
+}
+
+// Pedido do e-commerce: sem NUMPED cancela so aqui; com NUMPED cancela antes no WinThor.
+// A bonificacao ligada e cancelada primeiro (para nunca seguir item gratis sem o pedido pago).
+async function cancelOrder(orderId, { customerId = null, cancelledBy }) {
+  const found = await pool.query(
+    `SELECT o.id, o.status, o.winthor_order_number, o.sale_type, o.winthor_send_status, c.external_id
+     FROM orders o JOIN customers c ON c.id=o.customer_id
+     WHERE o.id=$1${customerId ? ' AND o.customer_id=$2' : ''}`,
     customerId ? [orderId, customerId] : [orderId],
   )
-  if (!current.rows.length) throw new RequestError('Pedido não encontrado.', 404)
-  if (Number(current.rows[0].sale_type) === 5) {
-    throw new RequestError('A bonificação é cancelada junto com o pedido de origem.', 409)
+  const order = found.rows[0]
+  if (!order) throw new RequestError('Pedido não encontrado.', 404)
+  if (Number(order.sale_type) === 5) throw new RequestError('A bonificação é cancelada junto com o pedido de origem.', 409)
+  if (order.status === 'cancelled') throw new RequestError('Este pedido já foi cancelado.', 409)
+  if (order.winthor_send_status === 'sending') {
+    throw new RequestError('O pedido está sendo enviado ao WinThor. Tente cancelar em alguns instantes.', 409)
   }
-  if (current.rows[0].status === 'cancelled') throw new RequestError('Este pedido já foi cancelado.', 409)
-  throw new RequestError(
-    `Este pedido já foi vinculado ao número ${current.rows[0].winthor_order_number} e não pode mais ser cancelado pelo e-commerce.`,
-    409,
+  if (order.winthor_order_number != null && !['analysis', 'released'].includes(order.status)) {
+    throw new RequestError('Este pedido já está em separação ou foi enviado e não pode mais ser cancelado.', 409)
+  }
+  if (order.winthor_order_number == null && order.status !== 'analysis') {
+    throw new RequestError('Este pedido não pode mais ser cancelado.', 409)
+  }
+  const reason = customerId ? 'Cancelado pelo cliente no e-commerce' : 'Cancelado pela equipe no e-commerce'
+  const bonuses = await pool.query(
+    `SELECT id, winthor_order_number, winthor_send_status FROM orders
+     WHERE parent_order_id=$1 AND status<>'cancelled'`,
+    [orderId],
   )
+  for (const bonus of bonuses.rows) {
+    if (bonus.winthor_send_status === 'sending') {
+      throw new RequestError('A bonificação do pedido está sendo enviada ao WinThor. Tente cancelar em alguns instantes.', 409)
+    }
+    if (bonus.winthor_order_number != null) {
+      await cancelInWinthor(bonus.winthor_order_number, order.external_id, bonus.id, reason, { forCustomer: Boolean(customerId) })
+    }
+    await markOrderCancelled(Number(bonus.id), cancelledBy)
+  }
+  if (order.winthor_order_number != null) {
+    await cancelInWinthor(order.winthor_order_number, order.external_id, orderId, reason, { forCustomer: Boolean(customerId) })
+  }
+  await markOrderCancelled(orderId, cancelledBy)
 }
 
 // Crédito disponível = LIMCRED - títulos em aberto - pedidos não faturados no WinThor
@@ -3779,12 +3812,16 @@ async function buildWinthorSendRequest(orderId) {
 }
 
 async function postOrderToOmega(body) {
+  return postOmegaOrderAction('/v1/winthor/pedidos/enviar', body)
+}
+
+async function postOmegaOrderAction(path, body) {
   const config = omegaApiConfig()
   const orderKey = String(process.env.OMEGA_ORDER_API_KEY || '').trim()
   if (!config || orderKey.length < 32) throw new RequestError('O envio de pedidos ao WinThor não está configurado.', 503)
   let response
   try {
-    response = await fetch(`${config.url}/v1/winthor/pedidos/enviar`, {
+    response = await fetch(`${config.url}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Order-API-Key': orderKey, 'X-Client-Name': 'omega-ecommerce' },
       body: JSON.stringify(body),
@@ -3797,7 +3834,7 @@ async function postOrderToOmega(body) {
   if (!response.ok) {
     const detail = typeof data.detail === 'string' ? data.detail
       : Array.isArray(data.detail) ? data.detail.map((item) => item.msg).join('; ') : ''
-    throw new RequestError(detail || 'O WinThor recusou o pedido.', response.status >= 500 ? 502 : 422)
+    throw new RequestError(detail || 'O WinThor recusou a operação.', response.status >= 500 ? 502 : response.status === 409 ? 409 : 422)
   }
   return data
 }
@@ -3827,30 +3864,21 @@ async function sendOrderToWinthor(orderId, staffId) {
   }
 }
 
-app.post('/api/staff/orders/:id/send-winthor', requireCommercialAccess, async (request, response, next) => {
-  const orderId = Number(request.params.id)
-  if (!Number.isSafeInteger(orderId) || orderId < 1) return response.status(400).json({ message: 'Pedido do e-commerce inválido.' })
-  try {
-    const numped = await sendOrderToWinthor(orderId, request.staff.id)
-    const result = { numped, bonusNumped: null, bonusError: '' }
-    const bonus = await pool.query(
-      `SELECT id FROM orders WHERE parent_order_id=$1 AND status='analysis' AND winthor_order_number IS NULL`, [orderId],
-    )
-    for (const row of bonus.rows) {
-      try {
-        result.bonusNumped = await sendOrderToWinthor(Number(row.id), request.staff.id)
-      } catch (error) {
-        result.bonusError = error instanceof RequestError || error instanceof OmegaApiError ? error.message : 'Falha inesperada no envio.'
-      }
+// Envio automatico logo apos o fechamento do pedido: primeiro o pedido pago, depois a bonificacao.
+// Falhas ficam registradas no pedido (winthor_send_status='error') para a gestao informar o NUMPED.
+function autoSendOrderToWinthor(orderId) {
+  setImmediate(async () => {
+    try {
+      await sendOrderToWinthor(orderId, null)
+      const bonus = await pool.query(
+        `SELECT id FROM orders WHERE parent_order_id=$1 AND status='analysis' AND winthor_order_number IS NULL`, [orderId],
+      )
+      for (const row of bonus.rows) await sendOrderToWinthor(Number(row.id), null).catch(() => undefined)
+    } catch (error) {
+      console.warn(`[pedidos] envio automatico do pedido ${orderId} ao WinThor falhou: ${error instanceof Error ? error.message : error}`)
     }
-    const orders = await listOrders('WHERE o.id = $1 OR o.parent_order_id = $1', [orderId])
-    return response.json({ ...result, orders })
-  } catch (error) {
-    if (error?.code === '23505') return response.status(409).json({ message: 'Este NUMPED já está vinculado a outro pedido do e-commerce.' })
-    if (error instanceof RequestError || error instanceof OmegaApiError) return response.status(error.status).json({ message: error.message })
-    return next(error)
-  }
-})
+  })
+}
 
 app.put('/api/staff/orders/:id/winthor', requireCommercialAccess, async (request, response, next) => {
   try {
@@ -4574,6 +4602,7 @@ app.post('/api/orders', async (request, response, next) => {
       [request.customer.id],
     )
     await client.query('COMMIT')
+    autoSendOrderToWinthor(Number(order.id))
     return response.status(201).json({
       order: {
         id: Number(order.id),
