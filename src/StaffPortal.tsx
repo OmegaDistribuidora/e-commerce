@@ -2113,6 +2113,7 @@ function BannerEditorModal({
     });
   };
   const destinationIsValid =
+    !banner.active ||
     banner.destinationType === "navigation" ||
     (banner.destinationType === "campaigns"
       ? banner.destinationValues.length === 1

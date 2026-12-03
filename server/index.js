@@ -764,6 +764,7 @@ async function findMissingBannerDestination(database, banners) {
     suppliers: { column: 'supplier_id', label: 'fornecedor' },
   }
   for (const banner of banners) {
+    if (!banner.active) continue
     if (banner.destinationType === 'navigation') continue
     const codes = [...new Set(banner.destinationValues.map(Number))]
     if (banner.destinationType === 'campaigns') {

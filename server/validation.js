@@ -256,9 +256,9 @@ export const bannerSchema = z.object({
   endsAt: z.string().datetime({ offset: true }).nullable().optional(),
 }).refine((value) => !value.startsAt || !value.endsAt || new Date(value.endsAt) > new Date(value.startsAt), {
   message: 'O encerramento deve ser posterior ao início.', path: ['endsAt'],
-}).refine((value) => value.destinationType === 'navigation' || value.destinationValues.length > 0, {
+}).refine((value) => !value.active || value.destinationType === 'navigation' || value.destinationValues.length > 0, {
   message: 'Selecione pelo menos um destino para o banner.', path: ['destinationValues'],
-}).refine((value) => value.destinationType !== 'campaigns' || value.destinationValues.length === 1, {
+}).refine((value) => !value.active || value.destinationType !== 'campaigns' || value.destinationValues.length === 1, {
   message: 'Selecione uma campanha de desconto para o banner.', path: ['destinationValues'],
 })
 
