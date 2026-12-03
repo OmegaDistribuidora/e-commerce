@@ -151,6 +151,10 @@ export async function initializeDatabase() {
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS charging_code VARCHAR(10)')
   // Tipo de venda do WinThor (1 = normal, 5 = bonificacao). A bonificacao aponta para o pedido pago.
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS sale_type SMALLINT NOT NULL DEFAULT 1')
+  // Envio assistido ao WinThor: situacao, erro e inicio da ultima tentativa.
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS winthor_send_status VARCHAR(12)')
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS winthor_send_error TEXT')
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS winthor_send_started_at TIMESTAMPTZ')
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS parent_order_id BIGINT REFERENCES orders(id)')
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS charging_label VARCHAR(60)')
   await pool.query('ALTER TABLE order_items ADD COLUMN IF NOT EXISTS table_unit_price NUMERIC(14,6)')

@@ -648,6 +648,7 @@ async function listOrders(whereClause = '', params = []) {
             o.winthor_released_at, o.winthor_invoiced_at,
             o.winthor_entered_at, o.payment_plan, o.payment_plan_label, o.charging_code, o.charging_label, o.total, o.notes, o.created_at, o.updated_at,
             o.cancelled_at, o.cancelled_by, o.sale_type, o.parent_order_id, po.winthor_order_number AS parent_winthor_order_number,
+            o.winthor_send_status, o.winthor_send_error,
             c.id AS customer_id, c.legal_name, c.trade_name, c.document, c.email, c.phone,
             su.name AS winthor_entered_by_name,
             oc.code AS coupon_code,oc.description AS coupon_description,oc.discount_amount AS coupon_discount_amount
@@ -708,6 +709,14 @@ async function listOrders(whereClause = '', params = []) {
     updatedAt: order.updated_at,
     cancelledAt: order.cancelled_at,
     cancelledBy: order.cancelled_by || '',
+    sendStatus: order.winthor_send_status || '',
+    sendError: order.winthor_send_error || '',
+    // Envio assistido: pedido em analise, sem NUMPED, com plano numerico e cobranca definida.
+    // A bonificacao so depois que o pedido de origem tiver NUMPED.
+    canSendToWinthor: order.status === 'analysis' && order.winthor_order_number == null
+      && (Number(order.sale_type) === 5
+        ? order.parent_winthor_order_number != null
+        : Boolean(order.charging_code) && /^\d+$/.test(String(order.payment_plan))),
     // A bonificacao acompanha o pedido pago: e cancelada junto com ele, nunca sozinha.
     canCancel: order.status === 'analysis' && order.winthor_order_number == null && Number(order.sale_type) !== 5,
     customer: {
@@ -3664,6 +3673,179 @@ app.get('/api/staff/abandoned-carts', requireTelevendasAccess, async (request, r
     }).filter((cart) => cart.items.length)
     return response.json({ carts: output, minimumIdleMinutes: 1440, scopeConfigured: true })
   } catch (error) {
+    if (error instanceof RequestError || error instanceof OmegaApiError) return response.status(error.status).json({ message: error.message })
+    return next(error)
+  }
+})
+
+// Grava o NUMPED no pedido do e-commerce depois de confirmar o pedido no WinThor.
+// Retorna false quando o pedido do e-commerce nao existe mais ou foi cancelado.
+async function linkOrderToWinthor(orderId, winthorOrderNumber, staffId) {
+  const statuses = await fetchWinthorOrderStatuses([winthorOrderNumber])
+  const winthorStatus = statuses.get(winthorOrderNumber)
+  if (!winthorStatus) throw new RequestError('Número do pedido não encontrado no sistema comercial.', 404)
+  const linkClient = await pool.connect()
+  let result
+  try {
+    await linkClient.query('BEGIN')
+    const previous = await linkClient.query('SELECT status FROM orders WHERE id=$1 FOR UPDATE', [orderId])
+    result = await linkClient.query(
+      `UPDATE orders SET winthor_order_number=$2, status=$3,
+         winthor_status_code=$4, winthor_status_label=$5,
+         winthor_status_checked_at=CURRENT_TIMESTAMP, winthor_delivery_date=$7::date,
+         winthor_released_at=$8::timestamptz, winthor_invoiced_at=$9::timestamptz,
+         winthor_entered_by_staff_user_id=$6,
+         winthor_entered_at=CURRENT_TIMESTAMP,
+         updated_at=CURRENT_TIMESTAMP
+       WHERE id=$1 AND status <> 'cancelled' RETURNING id`,
+      [orderId, winthorOrderNumber, winthorStatus.status || 'analysis', winthorStatus.code, winthorStatus.label, staffId,
+        winthorStatus.deliveryDate, winthorStatus.releasedAt, winthorStatus.invoicedAt],
+    )
+    if (result.rows.length && isForwardStage(previous.rows[0]?.status, winthorStatus.status || 'analysis')) {
+      await queueOrderStage(linkClient, orderId, winthorStatus.status)
+    }
+    await linkClient.query('COMMIT')
+  } catch (error) {
+    await linkClient.query('ROLLBACK')
+    throw error
+  } finally { linkClient.release() }
+  return result.rows.length > 0
+}
+
+const BONUS_PLAN_CODE = Number(process.env.OMEGA_BONUS_PLAN_CODE) || 8
+
+// Monta o pedido no formato da rota /v1/winthor/pedidos/enviar da API Omega.
+// O preco vai sem o acrescimo tributario dos clientes isentos e com o cupom rateado entre os itens;
+// a API confere tudo de novo no WinThor antes de gravar.
+async function buildWinthorSendRequest(orderId) {
+  const orderResult = await pool.query(
+    `SELECT o.id, o.status, o.winthor_order_number, o.payment_plan, o.charging_code, o.stock_branch, o.sale_type,
+            po.winthor_order_number AS parent_winthor_order_number,
+            c.external_id, cc.invoice_branch, COALESCE(oc.discount_amount, 0) AS coupon_discount
+     FROM orders o
+     JOIN customers c ON c.id=o.customer_id
+     LEFT JOIN customer_commercial_conditions cc ON cc.customer_id=o.customer_id
+     LEFT JOIN orders po ON po.id=o.parent_order_id
+     LEFT JOIN order_coupons oc ON oc.order_id=o.id
+     WHERE o.id=$1`,
+    [orderId],
+  )
+  const order = orderResult.rows[0]
+  if (!order) throw new RequestError('Pedido do e-commerce não encontrado.', 404)
+  if (order.status !== 'analysis' || order.winthor_order_number != null) {
+    throw new RequestError('Só pedidos em análise e sem NUMPED podem ser enviados.', 409)
+  }
+  if (order.external_id == null) throw new RequestError('O cliente deste pedido não tem código no WinThor.', 409)
+  const isBonus = Number(order.sale_type) === 5
+  if (isBonus && order.parent_winthor_order_number == null) {
+    throw new RequestError('Envie primeiro o pedido de origem desta bonificação.', 409)
+  }
+  if (!isBonus && (!order.charging_code || !/^\d+$/.test(String(order.payment_plan)))) {
+    throw new RequestError('Pedido anterior às regras de envio automático: libere digitando o NUMPED.', 409)
+  }
+  const items = await pool.query(
+    `SELECT p.external_id, oi.units, oi.line_total, oi.tax_increase_percent
+     FROM order_items oi JOIN products p ON p.id=oi.product_id
+     WHERE oi.order_id=$1 ORDER BY oi.id`,
+    [orderId],
+  )
+  if (!items.rows.length) throw new RequestError('Pedido sem itens.', 409)
+  const subtotal = items.rows.reduce((sum, item) => sum + Number(item.line_total), 0)
+  const couponDiscount = Number(order.coupon_discount) || 0
+  let couponLeft = couponDiscount
+  const requestItems = items.rows.map((item, index) => {
+    if (isBonus) return { productId: Number(item.external_id), quantity: Number(item.units), sellPrice: '0' }
+    // Cupom rateado proporcionalmente; o ultimo item recebe a sobra do arredondamento.
+    const lineTotal = Number(item.line_total)
+    const share = index === items.rows.length - 1 ? couponLeft : money2(couponDiscount * lineTotal / (subtotal || 1))
+    couponLeft = money2(couponLeft - share)
+    const surcharge = 1 + (Number(item.tax_increase_percent) || 0) / 100
+    const unitPrice = (lineTotal - share) / Number(item.units) / surcharge
+    return { productId: Number(item.external_id), quantity: Number(item.units), sellPrice: unitPrice.toFixed(6) }
+  })
+  const stockBranch = String(order.stock_branch || 1)
+  return {
+    hubId: `ECOMMERCE-${order.id}`,
+    customerId: Number(order.external_id),
+    branchId: String([1, 3].includes(Number(order.invoice_branch)) ? order.invoice_branch : stockBranch),
+    warehouseBranchId: stockBranch,
+    saleType: isBonus ? 5 : 1,
+    paymentPlanId: isBonus ? BONUS_PLAN_CODE : Number(order.payment_plan),
+    chargingId: isBonus ? 'BNF' : order.charging_code,
+    observation: `ECOM ${order.id}`.slice(0, 25),
+    items: requestItems,
+  }
+}
+
+async function postOrderToOmega(body) {
+  const config = omegaApiConfig()
+  const orderKey = String(process.env.OMEGA_ORDER_API_KEY || '').trim()
+  if (!config || orderKey.length < 32) throw new RequestError('O envio de pedidos ao WinThor não está configurado.', 503)
+  let response
+  try {
+    response = await fetch(`${config.url}/v1/winthor/pedidos/enviar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Order-API-Key': orderKey, 'X-Client-Name': 'omega-ecommerce' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(150_000),
+    })
+  } catch {
+    throw new RequestError('Não foi possível falar com o WinThor agora. Confira o pedido antes de tentar de novo.', 503)
+  }
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const detail = typeof data.detail === 'string' ? data.detail
+      : Array.isArray(data.detail) ? data.detail.map((item) => item.msg).join('; ') : ''
+    throw new RequestError(detail || 'O WinThor recusou o pedido.', response.status >= 500 ? 502 : 422)
+  }
+  return data
+}
+
+// Envia um pedido (e, se for o pedido pago, a bonificacao ligada a ele) e grava o NUMPED.
+async function sendOrderToWinthor(orderId, staffId) {
+  const claim = await pool.query(
+    `UPDATE orders SET winthor_send_status='sending', winthor_send_error=NULL, winthor_send_started_at=CURRENT_TIMESTAMP
+     WHERE id=$1 AND status='analysis' AND winthor_order_number IS NULL
+       AND (winthor_send_status IS DISTINCT FROM 'sending' OR winthor_send_started_at < CURRENT_TIMESTAMP - INTERVAL '5 minutes')
+     RETURNING id`,
+    [orderId],
+  )
+  if (!claim.rows.length) throw new RequestError('Este pedido já está sendo enviado ou não pode mais ser enviado.', 409)
+  try {
+    const body = await buildWinthorSendRequest(orderId)
+    const sent = await postOrderToOmega(body)
+    const numped = Number(sent.numped)
+    if (!Number.isSafeInteger(numped) || numped < 1) throw new RequestError('O WinThor não devolveu o número do pedido.', 502)
+    await linkOrderToWinthor(orderId, numped, staffId)
+    await pool.query("UPDATE orders SET winthor_send_status='sent', winthor_send_error=NULL WHERE id=$1", [orderId])
+    return numped
+  } catch (error) {
+    const message = error instanceof RequestError || error instanceof OmegaApiError ? error.message : 'Falha inesperada no envio.'
+    await pool.query("UPDATE orders SET winthor_send_status='error', winthor_send_error=$2 WHERE id=$1", [orderId, message.slice(0, 500)])
+    throw error
+  }
+}
+
+app.post('/api/staff/orders/:id/send-winthor', requireCommercialAccess, async (request, response, next) => {
+  const orderId = Number(request.params.id)
+  if (!Number.isSafeInteger(orderId) || orderId < 1) return response.status(400).json({ message: 'Pedido do e-commerce inválido.' })
+  try {
+    const numped = await sendOrderToWinthor(orderId, request.staff.id)
+    const result = { numped, bonusNumped: null, bonusError: '' }
+    const bonus = await pool.query(
+      `SELECT id FROM orders WHERE parent_order_id=$1 AND status='analysis' AND winthor_order_number IS NULL`, [orderId],
+    )
+    for (const row of bonus.rows) {
+      try {
+        result.bonusNumped = await sendOrderToWinthor(Number(row.id), request.staff.id)
+      } catch (error) {
+        result.bonusError = error instanceof RequestError || error instanceof OmegaApiError ? error.message : 'Falha inesperada no envio.'
+      }
+    }
+    const orders = await listOrders('WHERE o.id = $1 OR o.parent_order_id = $1', [orderId])
+    return response.json({ ...result, orders })
+  } catch (error) {
+    if (error?.code === '23505') return response.status(409).json({ message: 'Este NUMPED já está vinculado a outro pedido do e-commerce.' })
     if (error instanceof RequestError || error instanceof OmegaApiError) return response.status(error.status).json({ message: error.message })
     return next(error)
   }
