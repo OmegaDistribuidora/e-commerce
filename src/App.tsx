@@ -1081,7 +1081,8 @@ function StorePage({
           missing: planMinimum - data.subtotal,
         });
     } catch (error) {
-      setQuote(null);
+      // Mantém o último cálculo válido (por exemplo, sem o cupom recusado): o plano e o
+      // total continuam na tela e só a mensagem de erro aparece.
       setOrderError(
         error instanceof Error
           ? error.message
@@ -2303,7 +2304,7 @@ function StorePage({
                 >
                   {!quote && (
                     <option value="" disabled>
-                      Calculando...
+                      {quoting ? "Calculando..." : "Selecione o plano"}
                     </option>
                   )}
                   {(
