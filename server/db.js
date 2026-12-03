@@ -149,6 +149,9 @@ export async function initializeDatabase() {
   await pool.query('ALTER TABLE customer_commercial_conditions ADD COLUMN IF NOT EXISTS is_contribution_exempt BOOLEAN NOT NULL DEFAULT FALSE')
   // Forma de pagamento escolhida no pedido e preco de tabela de cada item (envio ao WinThor).
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS charging_code VARCHAR(10)')
+  // Tipo de venda do WinThor (1 = normal, 5 = bonificacao). A bonificacao aponta para o pedido pago.
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS sale_type SMALLINT NOT NULL DEFAULT 1')
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS parent_order_id BIGINT REFERENCES orders(id)')
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS charging_label VARCHAR(60)')
   await pool.query('ALTER TABLE order_items ADD COLUMN IF NOT EXISTS table_unit_price NUMERIC(14,6)')
   await pool.query('ALTER TABLE order_items ADD COLUMN IF NOT EXISTS tax_increase_percent NUMERIC(9,4)')

@@ -1833,7 +1833,10 @@ function StaffOrderCard({
     <details className="staff-order">
       <summary>
         <div>
-          <strong>{order.number}</strong>
+          <strong>
+            {order.number}
+            {order.isBonus && <em className="order-bonus-tag">Bonificação</em>}
+          </strong>
           <span>{order.customer.tradeName || order.customer.legalName}</span>
         </div>
         <div>

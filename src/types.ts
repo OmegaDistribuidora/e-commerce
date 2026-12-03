@@ -294,6 +294,10 @@ export type Order = {
   paymentPlanLabel?: string
   chargingCode?: string
   chargingLabel?: string
+  saleType?: number
+  isBonus?: boolean
+  parentOrderId?: number | null
+  parentNumber?: string | null
   total: number
   coupon?: null | { code: string; description: string; discountAmount: number }
   notes: string

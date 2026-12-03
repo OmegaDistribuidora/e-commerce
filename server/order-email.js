@@ -18,15 +18,17 @@ export function isForwardStage(previous, next) {
 export async function queueOrderStage(database, orderId, stage) {
   if (!stages.includes(stage)) return
   const order = await database.query(
-    `SELECT o.id,o.total,o.created_at,o.payment_plan_label,o.payment_plan,o.winthor_order_number,
+    `SELECT o.id,o.total,o.created_at,o.payment_plan_label,o.payment_plan,o.winthor_order_number,o.sale_type,
             c.email,c.legal_name,c.trade_name
      FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.id=$1`, [orderId],
   )
-  if (!order.rows.length || !order.rows[0].email) return
+  // A bonificacao nao gera e-mail proprio: os itens gratis aparecem no e-mail do pedido pago.
+  if (!order.rows.length || !order.rows[0].email || Number(order.rows[0].sale_type) === 5) return
   const items = await database.query(
     `SELECT p.name,oi.units,oi.unit_price,oi.line_total
      FROM order_items oi JOIN products p ON p.id=oi.product_id
-     WHERE oi.order_id=$1 ORDER BY oi.id`, [orderId],
+     WHERE oi.order_id=$1 OR oi.order_id IN (SELECT id FROM orders WHERE parent_order_id=$1)
+     ORDER BY oi.order_id, oi.id`, [orderId],
   )
   const row = order.rows[0]
   await database.query(

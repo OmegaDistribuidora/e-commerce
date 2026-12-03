@@ -198,6 +198,7 @@ function StorePage({
   const [quoting, setQuoting] = useState(false);
   const [loadingConditions, setLoadingConditions] = useState(false);
   const [orderNumber, setOrderNumber] = useState("");
+  const [orderBonusItems, setOrderBonusItems] = useState(0);
   const [slides, setSlides] = useState<Banner[]>([]);
   const [loadingBanners, setLoadingBanners] = useState(true);
   const [loadingNavigation, setLoadingNavigation] = useState(true);
@@ -1130,6 +1131,7 @@ function StorePage({
       const data = await response.json();
       if (!response.ok) throw new Error(data.message);
       setOrderNumber(data.order.number);
+      setOrderBonusItems(Number(data.order.bonusItems || 0));
       setCart([]);
       setCheckoutOpen(false);
     } catch (error) {
@@ -2397,6 +2399,12 @@ function StorePage({
               Seu pedido <strong>{orderNumber}</strong> foi recebido. Nossa
               equipe comercial vai conferir e dar andamento.
             </p>
+            {orderBonusItems > 0 && (
+              <p className="order-bonus-note">
+                Seus itens grátis foram registrados em um pedido de
+                bonificação separado, sem custo.
+              </p>
+            )}
             <a className="primary-button" href="/pedidos">
               Ver meus pedidos
             </a>

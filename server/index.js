@@ -647,7 +647,7 @@ async function listOrders(whereClause = '', params = []) {
             to_char(o.winthor_delivery_date, 'YYYY-MM-DD') AS winthor_delivery_date,
             o.winthor_released_at, o.winthor_invoiced_at,
             o.winthor_entered_at, o.payment_plan, o.payment_plan_label, o.charging_code, o.charging_label, o.total, o.notes, o.created_at, o.updated_at,
-            o.cancelled_at, o.cancelled_by,
+            o.cancelled_at, o.cancelled_by, o.sale_type, o.parent_order_id, po.winthor_order_number AS parent_winthor_order_number,
             c.id AS customer_id, c.legal_name, c.trade_name, c.document, c.email, c.phone,
             su.name AS winthor_entered_by_name,
             oc.code AS coupon_code,oc.description AS coupon_description,oc.discount_amount AS coupon_discount_amount
@@ -655,8 +655,9 @@ async function listOrders(whereClause = '', params = []) {
      JOIN customers c ON c.id = o.customer_id
      LEFT JOIN staff_users su ON su.id = o.winthor_entered_by_staff_user_id
      LEFT JOIN order_coupons oc ON oc.order_id=o.id
+     LEFT JOIN orders po ON po.id=o.parent_order_id
      ${whereClause}
-     ORDER BY o.created_at DESC`,
+     ORDER BY o.created_at DESC, o.id DESC`,
     params,
   )
   await refreshStaleOrderStatuses(result.rows)
@@ -677,7 +678,13 @@ async function listOrders(whereClause = '', params = []) {
   }
   return result.rows.map((order) => ({
     id: Number(order.id),
-    number: order.winthor_order_number == null ? 'Pedido pendente' : String(order.winthor_order_number),
+    number: order.winthor_order_number == null
+      ? (Number(order.sale_type) === 5 ? 'Bonificação pendente' : 'Pedido pendente')
+      : String(order.winthor_order_number),
+    saleType: Number(order.sale_type || 1),
+    isBonus: Number(order.sale_type) === 5,
+    parentOrderId: order.parent_order_id == null ? null : Number(order.parent_order_id),
+    parentNumber: order.parent_winthor_order_number == null ? null : String(order.parent_winthor_order_number),
     status: order.status,
     winthorOrderNumber: order.winthor_order_number == null ? null : Number(order.winthor_order_number),
     winthorStatusCode: order.winthor_status_code || '',
@@ -701,7 +708,8 @@ async function listOrders(whereClause = '', params = []) {
     updatedAt: order.updated_at,
     cancelledAt: order.cancelled_at,
     cancelledBy: order.cancelled_by || '',
-    canCancel: order.status === 'analysis' && order.winthor_order_number == null,
+    // A bonificacao acompanha o pedido pago: e cancelada junto com ele, nunca sozinha.
+    canCancel: order.status === 'analysis' && order.winthor_order_number == null && Number(order.sale_type) !== 5,
     customer: {
       id: Number(order.customer_id), legalName: order.legal_name, tradeName: order.trade_name,
       document: order.document, email: order.email, phone: order.phone,
@@ -1211,10 +1219,15 @@ async function cancelOrder(orderId, { customerId = null, cancelledBy }) {
     await client.query('BEGIN')
     const result = await client.query(
       `UPDATE orders SET status='cancelled', cancelled_at=CURRENT_TIMESTAMP, cancelled_by=$2, updated_at=CURRENT_TIMESTAMP
-       WHERE id=$1${ownerClause} AND status='analysis' AND winthor_order_number IS NULL
+       WHERE id=$1${ownerClause} AND status='analysis' AND winthor_order_number IS NULL AND sale_type<>5
        RETURNING id`, params,
     )
     if (result.rows.length) {
+      await client.query(
+        `UPDATE orders SET status='cancelled', cancelled_at=CURRENT_TIMESTAMP, cancelled_by=$2, updated_at=CURRENT_TIMESTAMP
+         WHERE parent_order_id=$1 AND status='analysis' AND winthor_order_number IS NULL`,
+        [orderId, cancelledBy],
+      )
       await queueOrderStage(client, orderId, 'cancelled')
       await client.query('COMMIT')
       return
@@ -1225,10 +1238,13 @@ async function cancelOrder(orderId, { customerId = null, cancelledBy }) {
     throw error
   } finally { client.release() }
   const current = await pool.query(
-    `SELECT status, winthor_order_number FROM orders WHERE id=$1${customerId ? ' AND customer_id=$2' : ''}`,
+    `SELECT status, winthor_order_number, sale_type FROM orders WHERE id=$1${customerId ? ' AND customer_id=$2' : ''}`,
     customerId ? [orderId, customerId] : [orderId],
   )
   if (!current.rows.length) throw new RequestError('Pedido não encontrado.', 404)
+  if (Number(current.rows[0].sale_type) === 5) {
+    throw new RequestError('A bonificação é cancelada junto com o pedido de origem.', 409)
+  }
   if (current.rows[0].status === 'cancelled') throw new RequestError('Este pedido já foi cancelado.', 409)
   throw new RequestError(
     `Este pedido já foi vinculado ao número ${current.rows[0].winthor_order_number} e não pode mais ser cancelado pelo e-commerce.`,
@@ -4327,6 +4343,9 @@ app.post('/api/orders', async (request, response, next) => {
     }
     await validateOrderStock(client, pricing.stockBranch, lines)
 
+    // Itens gratis (brinde de campanha ou item zerado por desconto) vao num pedido de bonificacao.
+    const paidLines = lines.filter((line) => !line.isGift && line.lineTotal > 0)
+    const bonusLines = lines.filter((line) => line.isGift || line.lineTotal <= 0)
     const orderResult = await client.query(
       `INSERT INTO orders (customer_id, status, payment_plan, payment_plan_label, stock_branch, total, notes, charging_code, charging_label)
        VALUES ($1,'analysis',$2,$3,$4,$5,$6,$7,$8) RETURNING id, created_at`,
@@ -4334,14 +4353,28 @@ app.post('/api/orders', async (request, response, next) => {
         charging.code, charging.label],
     )
     const order = orderResult.rows[0]
-    for (const line of lines) {
-      await client.query(
-        `INSERT INTO order_items (order_id, product_id, boxes, units, units_per_box, unit_price, line_total, is_gift, campaign_code,
-           table_unit_price, tax_increase_percent)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-        [order.id, line.product.id, line.boxes, line.units, line.product.units_per_box, line.unitPrice, line.lineTotal.toFixed(2), Boolean(line.isGift), line.campaignCode,
-          line.isGift ? null : line.tablePrice, line.isGift ? null : line.taxIncreasePercent],
+    const insertLines = async (orderId, orderLines) => {
+      for (const line of orderLines) {
+        await client.query(
+          `INSERT INTO order_items (order_id, product_id, boxes, units, units_per_box, unit_price, line_total, is_gift, campaign_code,
+             table_unit_price, tax_increase_percent)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [orderId, line.product.id, line.boxes, line.units, line.product.units_per_box, line.unitPrice, line.lineTotal.toFixed(2),
+            Boolean(line.isGift) || line.lineTotal <= 0, line.campaignCode,
+            line.isGift ? null : line.tablePrice, line.isGift ? null : line.taxIncreasePercent],
+        )
+      }
+    }
+    await insertLines(order.id, paidLines)
+    let bonusOrderId = null
+    if (bonusLines.length) {
+      const bonusResult = await client.query(
+        `INSERT INTO orders (customer_id, status, payment_plan, payment_plan_label, stock_branch, total, notes, sale_type, parent_order_id)
+         VALUES ($1,'analysis','bonificacao','Bonificação',$2,0,'',5,$3) RETURNING id`,
+        [request.customer.id, pricing.stockBranch, order.id],
       )
+      bonusOrderId = Number(bonusResult.rows[0].id)
+      await insertLines(bonusOrderId, bonusLines)
     }
     if (coupon) {
       await client.query(
@@ -4366,6 +4399,8 @@ app.post('/api/orders', async (request, response, next) => {
         paymentPlan: parsed.data.paymentPlan,
         paymentPlanLabel: selectedPlan.label,
         chargingLabel: charging.label,
+        bonusOrderId,
+        bonusItems: bonusLines.length,
         createdAt: order.created_at,
       },
     })

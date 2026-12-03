@@ -338,7 +338,9 @@ export default function OrdersPage() {
                           </div>
                           <div>
                             <span>Total</span>
-                            <strong>{money.format(order.total)}</strong>
+                            <strong>
+                              {order.isBonus ? "Grátis" : money.format(order.total)}
+                            </strong>
                           </div>
                           <b className={`order-status ${order.status}`}>
                             {orderStatusLabel(order.status)}
@@ -346,6 +348,13 @@ export default function OrdersPage() {
                           <ChevronDown className="order-expand-icon" />
                         </summary>
                         <div className="customer-order-details">
+                          {order.isBonus && (
+                            <p className="order-bonus-note">
+                              Bonificação: estes itens são gratuitos e foram
+                              ganhos no pedido
+                              {order.parentNumber ? ` ${order.parentNumber}` : " feito junto com esta bonificação"}.
+                            </p>
+                          )}
                           <OrderProgress order={order} />
                           <div className="customer-order-meta">
                             <span>

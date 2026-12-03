@@ -1635,3 +1635,8 @@ img { display: block; max-width: 100%; }
   .site-footer-column h2 { font-size: 12px; gap: 6px; }
   .site-footer-whatsapp { padding-inline: 9px; }
 }
+
+/* Pedido de bonificação (itens gratuitos em pedido separado) */
+.order-bonus-note { margin: 12px 20px 0; padding: 10px 14px; border-radius: 10px; background: #fff4e8; color: #8a4300; font-size: 12px; line-height: 1.5; }
+.success-modal .order-bonus-note { margin: 0 0 14px; text-align: center; }
+.order-bonus-tag { margin-left: 8px; padding: 2px 8px; border-radius: 12px; background: #fff4e8; color: #b65200; font-size: 10px; font-style: normal; font-weight: 800; text-transform: uppercase; }
