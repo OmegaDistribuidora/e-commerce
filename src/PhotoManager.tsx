@@ -1,3 +1,4 @@
+import { confirmDialog } from './ConfirmDialog'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Camera, ImageOff, Search, Trash2, Upload } from 'lucide-react'
 import { authenticatedFetch } from './api'
@@ -89,7 +90,7 @@ export default function PhotoManager({ products, suppliers, onProductImage, onSu
   }
 
   async function remove(item: Item) {
-    if (busy || !window.confirm(`Excluir a imagem de ${item.name}?`)) return
+    if (busy || !(await confirmDialog({ title: 'Excluir imagem?', message: `A imagem de ${item.name} será removida da loja.`, confirmLabel: 'Excluir imagem', icon: 'delete' }))) return
     setBusy(true); setMessage('')
     try { await imageRequest(kind, item.id, 'DELETE'); update(item.id, null); setMessage('Imagem excluída.') }
     catch (error) { setMessage(error instanceof Error ? error.message : 'Falha ao excluir imagem.') }

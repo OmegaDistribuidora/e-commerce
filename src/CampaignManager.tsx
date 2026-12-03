@@ -1,3 +1,4 @@
+import { confirmDialog } from './ConfirmDialog'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, BadgePercent, Check, LoaderCircle, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import { authenticatedFetch } from './api'
@@ -182,7 +183,7 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
     finally { setLoading(false) }
   }
   async function deleteCampaign() {
-    if (!editing?.id || !window.confirm(`Excluir permanentemente a campanha ${editing.name}? Esta ação não pode ser desfeita.`)) return
+    if (!editing?.id || !(await confirmDialog({ title: 'Excluir campanha?', message: `A campanha ${editing.name} será excluída permanentemente. Esta ação não pode ser desfeita.`, confirmLabel: 'Excluir campanha', icon: 'delete' }))) return
     setLoading(true); setError('')
     try {
       const response = await authenticatedFetch(`/api/staff/campaigns/${editing.id}`, { method: 'DELETE' })

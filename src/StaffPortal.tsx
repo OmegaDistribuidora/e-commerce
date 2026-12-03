@@ -1,3 +1,4 @@
+import { confirmDialog } from "./ConfirmDialog"
 import PhotoManager from "./PhotoManager";
 import InstitutionalEditor from "./InstitutionalEditor";
 import CouponManager from "./CouponManager";
@@ -7,19 +8,20 @@ import { ImageOff } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  RefreshCw,
   ShoppingCart,
   BadgePercent,
   Building2,
   Camera,
   CheckSquare,
-  ChevronDown,
   CircleX,
   ClipboardCheck,
   Eye,
   EyeOff,
   ImagePlus,
   KeyRound,
-  LayoutDashboard,
+  ChevronRight,
+  Home,
   LoaderCircle,
   LogOut,
   PackageCheck,
@@ -39,7 +41,7 @@ import { authenticatedFetch } from "./api";
 import { formatBrasiliaDateTime, money } from "./data";
 import { formatCatalogName } from "./catalog";
 import OrderProgress from "./OrderProgress";
-import { formatDeliveryDate, orderStatusLabel } from "./orderStatus";
+import { formatDeliveryDate, orderStatusLabel, orderStatusLabels } from "./orderStatus";
 import { supabase } from "./supabase";
 import { PageSkeleton } from "./Skeleton";
 import type {
@@ -207,6 +209,10 @@ export default function StaffPortal() {
     CatalogDepartment[]
   >([]);
   const [users, setUsers] = useState<StaffUser[]>([]);
+  const [orderSearch, setOrderSearch] = useState("");
+  const [orderPeriod, setOrderPeriod] = useState("all");
+  const [orderStatusFilter, setOrderStatusFilter] = useState("all");
+  const [abandonedSearch, setAbandonedSearch] = useState("");
   const [categories, setCategories] = useState<CatalogCategory[]>([]);
   const [catalogProducts, setCatalogProducts] = useState<StaffCatalogProduct[]>(
     [],
@@ -466,8 +472,44 @@ export default function StaffPortal() {
     });
   }
 
+  const filteredAbandonedCarts = useMemo(() => {
+    const term = normalizeSearch(abandonedSearch).trim();
+    if (!term) return abandonedCarts;
+    const digits = abandonedSearch.replace(/\D/g, "");
+    return abandonedCarts.filter((cart) =>
+      normalizeSearch([cart.name, cart.legalName, cart.customerCode ?? "", cart.email, cart.city].join(" ")).includes(term)
+      || (Boolean(digits) && String(cart.document || "").includes(digits)),
+    );
+  }, [abandonedCarts, abandonedSearch]);
+
+  const filteredOrders = useMemo(() => {
+    const term = normalizeSearch(orderSearch).trim();
+    const digits = orderSearch.replace(/\D/g, "");
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const since = orderPeriod === "all"
+      ? null
+      : orderPeriod === "today"
+        ? startOfToday
+        : startOfToday - (Number(orderPeriod) - 1) * 86400000;
+    return orders.filter((order) => {
+      if (orderStatusFilter !== "all" && order.status !== orderStatusFilter) return false;
+      if (since !== null && new Date(order.createdAt).getTime() < since) return false;
+      if (!term) return true;
+      const text = normalizeSearch([
+        order.number,
+        order.winthorOrderNumber ?? "",
+        order.customer.tradeName,
+        order.customer.legalName,
+        order.customer.email,
+      ].join(" "));
+      if (text.includes(term)) return true;
+      return Boolean(digits) && String(order.customer.document || "").includes(digits);
+    });
+  }, [orders, orderSearch, orderPeriod, orderStatusFilter]);
+
   async function deleteBanner(banner: Banner) {
-    if (!window.confirm(`Excluir o banner “${banner.title || "novo banner"}”?`))
+    if (!(await confirmDialog({ title: "Excluir banner?", message: `O banner “${banner.title || "novo banner"}” deixará de aparecer na loja.`, confirmLabel: "Excluir banner", icon: "delete" })))
       return;
     if (banner.id < 0) {
       setEditingBanner(null);
@@ -696,9 +738,12 @@ export default function StaffPortal() {
 
   async function deleteCategory(category: CatalogCategory) {
     if (
-      !window.confirm(
-        `Excluir a categoria “${category.name}”? Os produtos não serão excluídos.`,
-      )
+      !(await confirmDialog({
+        title: "Excluir categoria?",
+        message: `A categoria “${category.name}” será excluída. Os produtos não serão excluídos.`,
+        confirmLabel: "Excluir categoria",
+        icon: "delete",
+      }))
     )
       return;
     setLoading(true);
@@ -805,9 +850,13 @@ export default function StaffPortal() {
 
   async function cancelStaffOrder(order: Order) {
     if (
-      !window.confirm(
-        `Cancelar o pedido ${order.number} de ${order.customer.tradeName || order.customer.legalName}?`,
-      )
+      !(await confirmDialog({
+        title: `Cancelar o pedido ${order.number}?`,
+        message: <>Pedido de <strong>{order.customer.tradeName || order.customer.legalName}</strong> no valor de <strong>{money.format(order.total)}</strong>.{order.winthorOrderNumber ? " O pedido também será cancelado no WinThor." : ""} Esta ação não pode ser desfeita.</>,
+        confirmLabel: "Cancelar pedido",
+        cancelLabel: "Manter pedido",
+        icon: "cancel",
+      }))
     )
       return;
     setLoading(true);
@@ -836,9 +885,12 @@ export default function StaffPortal() {
   async function deleteCustomer(customer: Customer) {
     const name = customer.tradeName || customer.legalName;
     if (
-      !window.confirm(
-        `Excluir o cliente ${name} (CODCLI ${customer.externalId ?? "-"})? O acesso dele será removido e o e-mail ficará livre para outro cadastro.`,
-      )
+      !(await confirmDialog({
+        title: "Excluir cliente?",
+        message: <><strong>{name}</strong> (CODCLI {customer.externalId ?? "-"}) perderá o acesso à loja e o e-mail ficará livre para outro cadastro.</>,
+        confirmLabel: "Excluir cliente",
+        icon: "delete",
+      }))
     )
       return;
     setLoading(true);
@@ -1033,164 +1085,157 @@ export default function StaffPortal() {
   return (
     <div className="staff-shell">
       <aside className="staff-sidebar">
-        <a href="/">
+        <a href="/" className="staff-brand">
           <img src="/assets/omega-logo.png" alt="Ômega Distribuidora" />
         </a>
-        <div className="staff-identity">
-          <strong>{user.name}</strong>
-          <span>
-            {user.role === "ADMIN"
-              ? "Administrador"
-              : user.role === "MARKETING"
-                ? "Marketing"
-                : user.role === "TELEVENDAS"
-                  ? "Televendas"
-                  : user.role === "COBRANCA"
-                    ? "Cobrança"
-                    : "Comercial"}
-          </span>
-        </div>
-        <nav>
-          {['ADMIN', 'COMERCIAL'].includes(user.role) && (
-            <>
-              <button
-                className={tab === "orders" ? "active" : ""}
-                onClick={() => changeTab("orders")}
-              >
-                <PackageCheck /> Pedidos
-              </button>
-              <button
-                className={tab === "coupons" ? "active" : ""}
-                onClick={() => changeTab("coupons")}
-              >
-                <BadgePercent /> Cupons
-              </button>
-            </>
-          )}
-          {['ADMIN', 'COMERCIAL', 'COBRANCA'].includes(user.role) && (
-            <button
-              className={tab === "customers" ? "active" : ""}
-              onClick={() => changeTab("customers")}
-            >
-              <UserCheck /> Clientes
-              {pendingCustomers.length > 0 && (
-                <b className="nav-count">{pendingCustomers.length}</b>
-              )}
-            </button>
-          )}
-          {['ADMIN', 'TELEVENDAS'].includes(user.role) && (
-            <button className={tab === "abandoned" ? "active" : ""} onClick={() => changeTab("abandoned")}>
-              <ShoppingCart /> Carrinhos abandonados
-              {abandonedCarts.length > 0 && <b className="nav-count">{abandonedCarts.length}</b>}
-            </button>
-          )}
-          {['ADMIN', 'COMERCIAL', 'MARKETING'].includes(user.role) && <>
-          <button
-            className={tab === "campaigns" ? "active" : ""}
-            onClick={() => changeTab("campaigns")}
-          >
-            <Tag /> Clube de Ofertas
-          </button>
-          <button
-            className={tab === "photos" ? "active" : ""}
-            onClick={() => changeTab("photos")}
-          >
-            <Camera /> Fotos
-          </button>
-          <button className={tab === "featured" ? "active" : ""} onClick={() => changeTab("featured")}>
-            <Star /> Produtos em destaque
-          </button>
-          <button
-            className={tab === "banners" ? "active" : ""}
-            onClick={() => changeTab("banners")}
-          >
-            <ImagePlus /> Banners
-          </button>
-          <button
-            className={tab === "institutional" ? "active" : ""}
-            onClick={() => changeTab("institutional")}
-          >
-            <Building2 /> Institucional
-          </button>
-          </>}
-          {user.role === "ADMIN" && (
-            <button
-              className={tab === "users" ? "active" : ""}
-              onClick={() => changeTab("users")}
-            >
-              <Users /> Usuários
-            </button>
-          )}
-          {user.role !== "COBRANCA" && (
-            <button
-              className={tab === "settings" ? "active" : ""}
-              onClick={() => changeTab("settings")}
-            >
-              <KeyRound /> Configurações
-            </button>
-          )}
+        <nav aria-label="Menu da gestão">
+          {staffNavGroups.map((group) => {
+            const items = group.items.filter((item) => item.roles.includes(user.role));
+            if (!items.length) return null;
+            return (
+              <div className="staff-nav-group" key={group.label}>
+                <span>{group.label}</span>
+                {items.map((item) => {
+                  const count = item.tab === "customers" ? pendingCustomers.length : item.tab === "abandoned" ? abandonedCarts.length : 0;
+                  return (
+                    <button
+                      key={item.tab}
+                      className={tab === item.tab ? "active" : ""}
+                      aria-current={tab === item.tab ? "page" : undefined}
+                      onClick={() => changeTab(item.tab)}
+                    >
+                      <item.icon /> {item.label}
+                      {count > 0 && <b className="nav-count">{count}</b>}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
         </nav>
-        <button className="staff-logout" onClick={logout}>
-          <LogOut /> Sair
-        </button>
+        <div className="staff-user-footer">
+          <span className="staff-avatar" aria-hidden="true">{userInitials(user.name)}</span>
+          <div>
+            <strong>{user.name}</strong>
+            <small>{staffRoleLabel(user.role)}</small>
+          </div>
+          <button className="staff-logout" onClick={logout} title="Sair" aria-label="Sair">
+            <LogOut />
+          </button>
+        </div>
       </aside>
       <main className="staff-main">
-        <header>
-          <div>
-            <span className="eyebrow">PAINEL INTERNO</span>
-            <h1>
-              {
-                (
-                  {
-                    orders: "Pedidos do e-Commerce",
-                    abandoned: "Carrinhos abandonados",
-                    customers: "Clientes",
-                    campaigns: "Clube de Ofertas",
-                    coupons: "Cupons de desconto",
-                    categories: "Categorias de produtos",
-                    photos: "Fotos",
-                    featured: "Produtos em destaque",
-                    banners: "Banners da loja",
-                    institutional: "Conteúdo institucional",
-                    users: "Usuários internos",
-                    settings: "Configurações da conta",
-                  } as Record<Tab, string>
-                )[tab]
-              }
-            </h1>
-          </div>
-          <span className="staff-role">
-            <LayoutDashboard /> {user.role}
-          </span>
+        <header className="staff-page-header">
+          <nav className="staff-breadcrumb" aria-label="Você está em">
+            <Home aria-hidden="true" />
+            <span>Administração</span>
+            <ChevronRight aria-hidden="true" />
+            <strong>{staffTabLabel(tab)}</strong>
+          </nav>
+          <h1>{staffTabTitles[tab]}</h1>
         </header>
         {error && <div className="staff-alert error">{error}</div>}
         {notice && <div className="staff-alert success">{notice}</div>}
         {tab === "orders" && (
-          <section className="staff-orders">
-            {orders.length ? (
-              orders.map((order) => (
-                <StaffOrderCard
-                  key={order.id}
-                  order={order}
-                  loading={loading}
-                  onLink={linkWinthorOrder}
-                  onCancel={cancelStaffOrder}
+          <section className="staff-panel staff-orders">
+            <div className="staff-toolbar">
+              <label className="staff-search">
+                <Search aria-hidden="true" />
+                <input
+                  value={orderSearch}
+                  onChange={(event) => setOrderSearch(event.target.value)}
+                  placeholder="Buscar pedido ou cliente"
+                  aria-label="Buscar pedido ou cliente"
                 />
-              ))
+                {orderSearch && (
+                  <button type="button" aria-label="Limpar busca" onClick={() => setOrderSearch("")}><X /></button>
+                )}
+              </label>
+              <label className="staff-filter">
+                <span>Período</span>
+                <select value={orderPeriod} onChange={(event) => setOrderPeriod(event.target.value)}>
+                  <option value="all">Todos os períodos</option>
+                  <option value="today">Hoje</option>
+                  <option value="7">Últimos 7 dias</option>
+                  <option value="30">Últimos 30 dias</option>
+                  <option value="90">Últimos 90 dias</option>
+                </select>
+              </label>
+              <label className="staff-filter">
+                <span>Status</span>
+                <select value={orderStatusFilter} onChange={(event) => setOrderStatusFilter(event.target.value)}>
+                  <option value="all">Todos os status</option>
+                  {Object.entries(orderStatusLabels).map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {orders.length ? (
+              <div className="staff-table staff-orders-table" role="table" aria-label="Pedidos">
+                <div className="staff-table-head" role="row">
+                  <span role="columnheader">Pedido</span>
+                  <span role="columnheader">Cliente</span>
+                  <span role="columnheader">Data e hora</span>
+                  <span role="columnheader">Tipo</span>
+                  <span role="columnheader" className="numeric">Total</span>
+                  <span role="columnheader">Status</span>
+                  <span aria-hidden="true" />
+                </div>
+                {filteredOrders.length ? (
+                  filteredOrders.map((order) => (
+                    <StaffOrderCard
+                      key={order.id}
+                      order={order}
+                      loading={loading}
+                      onLink={linkWinthorOrder}
+                      onCancel={cancelStaffOrder}
+                    />
+                  ))
+                ) : (
+                  <div className="staff-empty compact">Nenhum pedido encontrado com esses filtros.</div>
+                )}
+              </div>
             ) : (
               <div className="staff-empty">
                 Nenhum pedido recebido até agora.
               </div>
             )}
+            {orders.length > 0 && (
+              <footer className="staff-table-footer">
+                {filteredOrders.length === orders.length
+                  ? `${orders.length} ${orders.length === 1 ? "pedido" : "pedidos"}`
+                  : `${filteredOrders.length} de ${orders.length} pedidos`}
+              </footer>
+            )}
           </section>
         )}
-        {tab === "abandoned" && <section className="abandoned-carts">
-          <div className="abandoned-intro">
-            <p>Carrinhos com itens sem alteração há pelo menos 1 dia. Os valores são estimados antes de eventuais descontos.</p>
-            <button type="button" onClick={() => loadAbandonedCarts().catch((requestError) => setError(requestError.message))}>Atualizar lista</button>
+        {tab === "abandoned" && <section className="staff-panel abandoned-carts">
+          <div className="staff-toolbar">
+            <label className="staff-search">
+              <Search aria-hidden="true" />
+              <input
+                value={abandonedSearch}
+                onChange={(event) => setAbandonedSearch(event.target.value)}
+                placeholder="Buscar cliente, código ou documento"
+                aria-label="Buscar carrinho abandonado"
+              />
+              {abandonedSearch && <button type="button" aria-label="Limpar busca" onClick={() => setAbandonedSearch("")}><X /></button>}
+            </label>
+            <button type="button" className="staff-toolbar-button" onClick={() => loadAbandonedCarts().catch((requestError) => setError(requestError.message))}>
+              <RefreshCw aria-hidden="true" /> Atualizar lista
+            </button>
           </div>
+          <p className="staff-panel-note">Carrinhos com itens sem alteração há pelo menos 1 dia. Os valores são estimados antes de eventuais descontos.</p>
           {!abandonedScopeConfigured && <div className="staff-alert warning">O administrador ainda não configurou seu código principal de televendas.</div>}
-          {abandonedCarts.length ? abandonedCarts.map((cart) => {
+          {abandonedCarts.length > 0 && <div className="staff-table-head abandoned-head" role="row">
+            <span>Cliente</span>
+            <span>Valor estimado</span>
+            <span>Abandonado há</span>
+            <span aria-hidden="true" />
+          </div>}
+          {abandonedCarts.length && !filteredAbandonedCarts.length ? <div className="staff-empty compact">Nenhum carrinho encontrado com essa busca.</div> : null}
+          {abandonedCarts.length ? filteredAbandonedCarts.map((cart) => {
             const expanded = expandedAbandonedCart === cart.customerId;
             const days = abandonedDays(cart.updatedAt);
             return <article className={`abandoned-card ${expanded ? "expanded" : ""}`} key={cart.customerId}>
@@ -1202,8 +1247,8 @@ export default function StaffPortal() {
               >
                 <span><b>Cliente {cart.customerCode ?? "sem código"}</b><strong>{cart.name}</strong></span>
                 <span>{cart.subtotal == null ? "Preço indisponível" : money.format(cart.subtotal)}</span>
-                <span>Abandonado há {days} {days === 1 ? "dia" : "dias"}</span>
-                <ChevronDown aria-hidden="true" />
+                <span>{days} {days === 1 ? "dia" : "dias"}</span>
+                <ChevronRight aria-hidden="true" />
               </button>
               {expanded && <div className="abandoned-details">
                 <div className="abandoned-updated">Última alteração em {formatBrasiliaDateTime(cart.updatedAt)}</div>
@@ -1225,7 +1270,7 @@ export default function StaffPortal() {
           }) : abandonedScopeConfigured && <div className="staff-empty">Nenhum carrinho abandonado no momento.</div>}
         </section>}
         {tab === "customers" && (
-          <section className="pending-customers">
+          <section className="staff-panel pending-customers">
             <div className="customer-section-heading">
               <div>
                 <span className="eyebrow">AGUARDANDO ANÁLISE</span>
@@ -1317,7 +1362,7 @@ export default function StaffPortal() {
           </section>
         )}
         {tab === "customers" && (
-          <section className="customer-directory">
+          <section className="staff-panel customer-directory">
             <header>
               <div>
                 <span className="eyebrow">BASE DE CLIENTES</span>
@@ -1563,7 +1608,7 @@ export default function StaffPortal() {
           />
         )}
         {tab === "banners" && (
-          <section>
+          <section className="staff-panel banner-manager">
             <div className="staff-section-heading banner-manager-heading">
               <div>
                 <h2>Banners cadastrados</h2>
@@ -1656,7 +1701,13 @@ export default function StaffPortal() {
                 Criar usuário
               </button>
             </form>
-            <div className="staff-user-list">
+            <div className="staff-panel staff-user-list">
+              <div className="staff-section-heading">
+                <div>
+                  <h2>Usuários cadastrados</h2>
+                  <span>{users.length} {users.length === 1 ? "usuário" : "usuários"} com acesso à gestão.</span>
+                </div>
+              </div>
               {users.map((item) => (
                 <article key={item.id} className={item.role === "TELEVENDAS" ? "televendas-user-card" : ""}>
                   <span>{item.name.slice(0, 1).toUpperCase()}</span>
@@ -1664,7 +1715,7 @@ export default function StaffPortal() {
                     <strong>{item.name}</strong>
                     <small>{item.email}</small>
                   </div>
-                  <b>{item.role}</b>
+                  <b className="staff-role-pill">{staffRoleLabel(item.role)}</b>
                   {item.role === "TELEVENDAS" && <form onSubmit={(event) => updateTelevendasCode(event, item.id)}>
                     <label>
                       Código principal
@@ -1818,6 +1869,88 @@ export default function StaffPortal() {
   );
 }
 
+type StaffRole = StaffUser["role"];
+
+const staffNavGroups: {
+  label: string;
+  items: { tab: Tab; label: string; icon: typeof PackageCheck; roles: StaffRole[] }[];
+}[] = [
+  {
+    label: "Operação",
+    items: [
+      { tab: "orders", label: "Pedidos", icon: PackageCheck, roles: ["ADMIN", "COMERCIAL"] },
+      { tab: "customers", label: "Clientes", icon: UserCheck, roles: ["ADMIN", "COMERCIAL", "COBRANCA"] },
+      { tab: "abandoned", label: "Carrinhos abandonados", icon: ShoppingCart, roles: ["ADMIN", "TELEVENDAS"] },
+    ],
+  },
+  {
+    label: "Comercial",
+    items: [
+      { tab: "coupons", label: "Cupons", icon: BadgePercent, roles: ["ADMIN", "COMERCIAL"] },
+      { tab: "campaigns", label: "Clube de Ofertas", icon: Tag, roles: ["ADMIN", "COMERCIAL", "MARKETING"] },
+    ],
+  },
+  {
+    label: "Conteúdo",
+    items: [
+      { tab: "photos", label: "Fotos", icon: Camera, roles: ["ADMIN", "COMERCIAL", "MARKETING"] },
+      { tab: "featured", label: "Produtos em destaque", icon: Star, roles: ["ADMIN", "COMERCIAL", "MARKETING"] },
+      { tab: "banners", label: "Banners", icon: ImagePlus, roles: ["ADMIN", "COMERCIAL", "MARKETING"] },
+      { tab: "institutional", label: "Institucional", icon: Building2, roles: ["ADMIN", "COMERCIAL", "MARKETING"] },
+    ],
+  },
+  {
+    label: "Administração",
+    items: [
+      { tab: "users", label: "Usuários", icon: Users, roles: ["ADMIN"] },
+      { tab: "settings", label: "Configurações", icon: KeyRound, roles: ["ADMIN", "COMERCIAL", "MARKETING", "TELEVENDAS"] },
+    ],
+  },
+];
+
+const staffTabTitles: Record<Tab, string> = {
+  orders: "Pedidos do e-commerce",
+  abandoned: "Carrinhos abandonados",
+  customers: "Clientes",
+  campaigns: "Clube de Ofertas",
+  coupons: "Cupons de desconto",
+  categories: "Categorias de produtos",
+  photos: "Fotos",
+  featured: "Produtos em destaque",
+  banners: "Banners da loja",
+  institutional: "Conteúdo institucional",
+  users: "Usuários internos",
+  settings: "Configurações da conta",
+};
+
+function staffTabLabel(tab: Tab) {
+  for (const group of staffNavGroups) {
+    const item = group.items.find((entry) => entry.tab === tab);
+    if (item) return item.label;
+  }
+  return staffTabTitles[tab];
+}
+
+function staffRoleLabel(role: StaffRole) {
+  return role === "ADMIN"
+    ? "Administrador"
+    : role === "MARKETING"
+      ? "Marketing"
+      : role === "TELEVENDAS"
+        ? "Televendas"
+        : role === "COBRANCA"
+          ? "Cobrança"
+          : "Comercial";
+}
+
+function userInitials(name: string) {
+  const parts = name.normalize("NFD").replace(/\p{M}/gu, "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "?";
+  const first = parts[0][0];
+  const last = parts.length > 1 ? parts[parts.length - 1][0] : parts[0][1] || "";
+  return `${first}${last}`.toUpperCase();
+}
+
 function StaffOrderCard({
   order,
   loading,
@@ -1830,23 +1963,33 @@ function StaffOrderCard({
   onCancel: (order: Order) => void;
 }) {
   return (
-    <details className="staff-order">
+    <details className="staff-order" role="row">
       <summary>
-        <div>
-          <strong>
-            {order.number}
-            {order.isBonus && <em className="order-bonus-tag">Bonificação</em>}
-          </strong>
-          <span>{order.customer.tradeName || order.customer.legalName}</span>
-        </div>
-        <div>
-          <span>{new Date(order.createdAt).toLocaleString("pt-BR")}</span>
-          <strong>{money.format(order.total)}</strong>
+        <span className="staff-cell order-number-cell" data-label="Pedido">
+          <strong>{order.number}</strong>
+          {order.winthorOrderNumber && <small>NUMPED {order.winthorOrderNumber}</small>}
+        </span>
+        <span className="staff-cell order-customer-cell" data-label="Cliente">
+          <strong>{order.customer.tradeName || order.customer.legalName}</strong>
+          <small>{formatDocument(order.customer.document)}</small>
+        </span>
+        <span className="staff-cell" data-label="Data e hora">
+          {formatBrasiliaDateTime(order.createdAt)}
+        </span>
+        <span className="staff-cell" data-label="Tipo">
+          {order.isBonus ? <em className="order-bonus-tag">Bonificação</em> : "Venda"}
+        </span>
+        <span className="staff-cell numeric order-total-cell" data-label="Total">
+          {money.format(order.total)}
+        </span>
+        <span className="staff-cell" data-label="Status">
           <b className={`order-status ${order.status}`}>
             {orderStatusLabel(order.status)}
           </b>
-        </div>
+        </span>
+        <ChevronRight className="staff-row-chevron" aria-hidden="true" />
       </summary>
+      <div className="staff-order-body">
       <OrderProgress order={order} />
       <div className="order-detail-grid">
         <p>
@@ -1985,6 +2128,7 @@ function StaffOrderCard({
         ))}
       </div>
       {order.coupon && <p className="order-coupon-summary"><BadgePercent size={17} /><span>Cupom <strong>{order.coupon.code}</strong> · {order.coupon.description}</span><b>- {money.format(order.coupon.discountAmount)}</b></p>}
+      </div>
     </details>
   );
 }

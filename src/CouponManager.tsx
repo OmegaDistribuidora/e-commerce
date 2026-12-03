@@ -1,3 +1,4 @@
+import { confirmDialog } from './ConfirmDialog'
 import { useEffect, useMemo, useState } from 'react'
 import { BadgePercent, LoaderCircle, Pencil, Plus, Save, Search, Trash2, X } from 'lucide-react'
 import { authenticatedFetch } from './api'
@@ -76,7 +77,7 @@ export default function CouponManager({ products, suppliers, departments }: Prop
     finally { setLoading(false) }
   }
   async function remove(coupon: Coupon) {
-    if (!confirm(`Desativar o cupom ${coupon.code}?`)) return
+    if (!(await confirmDialog({ title: 'Desativar cupom?', message: `O cupom ${coupon.code} deixará de ser aceito nos próximos pedidos.`, confirmLabel: 'Desativar cupom', tone: 'warning' }))) return
     setLoading(true); setError('')
     try {
       const response = await authenticatedFetch(`/api/staff/coupons/${coupon.id}`, { method: 'DELETE' })

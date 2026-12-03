@@ -1,3 +1,4 @@
+import { confirmDialog } from "./ConfirmDialog"
 import { useEffect, useState } from "react";
 import {
   BadgePercent,
@@ -103,9 +104,13 @@ export default function OrdersPage() {
 
   async function cancelOrder(order: Order) {
     if (
-      !window.confirm(
-        `Cancelar o pedido ${order.number}? Esta ação não pode ser desfeita.`,
-      )
+      !(await confirmDialog({
+        title: `Cancelar o pedido ${order.number}?`,
+        message: "Esta ação não pode ser desfeita. Se precisar dos produtos, será necessário fazer um novo pedido.",
+        confirmLabel: "Cancelar pedido",
+        cancelLabel: "Manter pedido",
+        icon: "cancel",
+      }))
     )
       return;
     setSaving(true);

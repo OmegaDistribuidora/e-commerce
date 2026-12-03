@@ -56,7 +56,7 @@ export default function FeaturedProductsManager({ products }: { products: StaffC
   }
 
   return <section className="featured-manager">
-    <p>Escolha até 30 produtos para o carrossel abaixo do banner principal. Ajuste a ordem com as setas. Produtos indisponíveis para um cliente ficam ocultos para ele.</p>
+    <div className="staff-section-heading"><div><h2>Carrossel da página inicial</h2><span>Escolha até 30 produtos para o carrossel abaixo do banner principal. Ajuste a ordem com as setas. Produtos indisponíveis para um cliente ficam ocultos para ele.</span></div></div>
     {error && <div className="staff-alert error">{error}</div>}
     {message && <div className="staff-alert success">{message}</div>}
     <div className="featured-manager-selected">
