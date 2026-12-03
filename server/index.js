@@ -3715,7 +3715,7 @@ async function linkOrderToWinthor(orderId, winthorOrderNumber, staffId) {
 const BONUS_PLAN_CODE = Number(process.env.OMEGA_BONUS_PLAN_CODE) || 8
 
 // Monta o pedido no formato da rota /v1/winthor/pedidos/enviar da API Omega.
-// O preco vai sem o acrescimo tributario dos clientes isentos e com o cupom rateado entre os itens;
+// O preco vai com o acrescimo tributario dos clientes isentos e com o cupom rateado entre os itens;
 // a API confere tudo de novo no WinThor antes de gravar.
 async function buildWinthorSendRequest(orderId) {
   const orderResult = await pool.query(
@@ -3759,8 +3759,9 @@ async function buildWinthorSendRequest(orderId) {
     const lineTotal = Number(item.line_total)
     const share = index === items.rows.length - 1 ? couponLeft : money2(couponDiscount * lineTotal / (subtotal || 1))
     couponLeft = money2(couponLeft - share)
-    const surcharge = 1 + (Number(item.tax_increase_percent) || 0) / 100
-    const unitPrice = (lineTotal - share) / Number(item.units) / surcharge
+    // O preco vai COM o acrescimo de cliente isento: pela API o WinThor nao o aplica sozinho
+    // (so na digitacao pela rotina 316). A API Omega confere contra a tabela com acrescimo.
+    const unitPrice = (lineTotal - share) / Number(item.units)
     return { productId: Number(item.external_id), quantity: Number(item.units), sellPrice: unitPrice.toFixed(6) }
   })
   const stockBranch = String(order.stock_branch || 1)
