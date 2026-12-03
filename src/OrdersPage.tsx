@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import {
-  ArrowLeft,
   BadgePercent,
   ChevronDown,
   CircleX,
   Heart,
   ImageOff,
+  Search,
   KeyRound,
   LoaderCircle,
   MapPinHouse,
@@ -19,6 +19,7 @@ import {
 import { authenticatedFetch } from "./api";
 import { formatBrasiliaDateTime, money, unitMoney } from "./data";
 import OrderProgress from "./OrderProgress";
+import PublicSiteHeader from "./PublicSiteHeader";
 import { formatDeliveryDate, orderStatusLabel } from "./orderStatus";
 import { supabase } from "./supabase";
 import { ContentSkeleton } from "./Skeleton";
@@ -51,6 +52,8 @@ export default function OrdersPage() {
   const [historyHasMore, setHistoryHasMore] = useState(false);
   const [favorites, setFavorites] = useState<Product[]>([]);
   const [tab, setTab] = useState<CustomerTab>("orders");
+  const [orderSearch, setOrderSearch] = useState("");
+  const [orderStatusFilter, setOrderStatusFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -240,21 +243,22 @@ export default function OrdersPage() {
 
   return (
     <main className="customer-orders-page">
-      <header className="orders-page-header">
-        <div className="container">
-          <a href="/">
-            <ArrowLeft /> Voltar para a loja
-          </a>
-          <img src="/assets/omega-logo.png" alt="Ômega Distribuidora" />
-          <span>{customer?.tradeName || customer?.legalName}</span>
-        </div>
-      </header>
+      <PublicSiteHeader />
       <section className="container customer-orders-content">
+        <div className="customer-breadcrumb"><a href="/">Início</a><span>›</span><span>Minha conta</span><span>›</span><strong>{tab === "orders" ? "Meus pedidos" : tab === "favorites" ? "Favoritos" : tab === "profile" ? "Dados e endereço" : "Segurança"}</strong></div>
+        <div className="customer-account-layout">
+        <aside className="customer-account-sidebar">
+          <h1>Minha conta</h1>
+        <nav className="customer-account-tabs" aria-label="Minha conta">
+          <button type="button" className={tab === "orders" ? "active" : ""} onClick={() => changeTab("orders")}><ShoppingBag /> Meus pedidos</button>
+          <button type="button" className={tab === "favorites" ? "active" : ""} onClick={() => changeTab("favorites")}><Heart /> Favoritos {favorites.length > 0 && <b>{favorites.length}</b>}</button>
+          <button type="button" className={tab === "profile" ? "active" : ""} onClick={() => changeTab("profile")}><Settings /> Dados e endereço</button>
+          <button type="button" className={tab === "security" ? "active" : ""} onClick={() => changeTab("security")}><KeyRound /> Segurança</button>
+        </nav>
+        </aside>
+        <div className="customer-account-main">
         <div className="customer-area-heading">
-          <div>
-            <span className="eyebrow">ÁREA DO CLIENTE</span>
-            <h1>Minha conta</h1>
-          </div>
+          <h2>{tab === "orders" ? "Meus pedidos" : tab === "favorites" ? "Favoritos" : tab === "profile" ? "Dados e endereço" : "Segurança"}</h2>
           {customer && !customer.canOrder && (
             <div className="registration-chip pending">
               <LoaderCircle />
@@ -267,33 +271,7 @@ export default function OrdersPage() {
             </div>
           )}
         </div>
-        <nav className="customer-account-tabs" aria-label="Minha conta">
-          <button
-            className={tab === "orders" ? "active" : ""}
-            onClick={() => changeTab("orders")}
-          >
-            <ShoppingBag /> Meus pedidos
-          </button>
-          <button
-            className={tab === "favorites" ? "active" : ""}
-            onClick={() => changeTab("favorites")}
-          >
-            <Heart /> Favoritos
-            {favorites.length > 0 && <b>{favorites.length}</b>}
-          </button>
-          <button
-            className={tab === "profile" ? "active" : ""}
-            onClick={() => changeTab("profile")}
-          >
-            <Settings /> Dados e endereço
-          </button>
-          <button
-            className={tab === "security" ? "active" : ""}
-            onClick={() => changeTab("security")}
-          >
-            <KeyRound /> Segurança
-          </button>
-        </nav>
+        {tab === "orders" && <div className="customer-order-filters"><label><Search size={20} /><input value={orderSearch} onChange={(event) => setOrderSearch(event.target.value)} placeholder="Buscar por número do pedido" aria-label="Buscar por número do pedido" /></label><select value={orderStatusFilter} onChange={(event) => setOrderStatusFilter(event.target.value)} aria-label="Filtrar por status"><option value="">Todos os status</option>{[...new Set(orders.map((order) => order.status))].map((status) => <option key={status} value={status}>{orderStatusLabel(status)}</option>)}</select></div>}
         {customer && !customer.canOrder && (
           <div className="pending-registration-notice">
             <LoaderCircle />
@@ -321,7 +299,8 @@ export default function OrdersPage() {
               {tab === "orders" &&
                 (orders.length ? (
                   <div className="customer-order-list">
-                    {orders.map((order) => (
+                    <div className="customer-order-columns"><span>Pedido</span><span>Realizado em</span><span>Total</span><span>Status</span><span /></div>
+                    {orders.filter((order) => order.number.toLowerCase().includes(orderSearch.trim().toLowerCase()) && (!orderStatusFilter || order.status === orderStatusFilter)).map((order) => (
                       <details key={order.id} className="customer-order-card">
                         <summary>
                           <div>
@@ -730,6 +709,8 @@ export default function OrdersPage() {
             </>
           )
         )}
+        </div>
+        </div>
       </section>
     </main>
   );
