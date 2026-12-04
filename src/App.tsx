@@ -2683,6 +2683,8 @@ function ProductCard({
           <a className="buy-button staff-price-range" href={`/produto/${product.code}`}>
             {staffPriceLabel}
           </a>
+        ) : product.availableForPurchase === false && quantity === 0 ? (
+          <button className="buy-button login-to-buy" disabled>Produto Indisponível</button>
         ) : authenticated && product.unitPrice === null ? (
           <button className="buy-button login-to-buy" disabled>
             Preço indisponível
@@ -2703,7 +2705,7 @@ function ProductCard({
               disabled={checkingStock}
             />
             <button
-              disabled={checkingStock}
+              disabled={checkingStock || product.availableForPurchase === false}
               onClick={() => changeQuantity(product.id, product.salesMultiple)}
               aria-label={`Adicionar ${product.salesMultiple} unidades`}
             >

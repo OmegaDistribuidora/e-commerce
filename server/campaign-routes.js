@@ -16,7 +16,7 @@ async function sourceQuery(sql, params, maxRows = 100) {
 
 const campaignFields = `id,external_id,name,description,rule_type,scope_type,target_values,reward_product_codes,reward_items,allow_repeat,
  discount_value,threshold_basis,threshold_quantity,buy_quantity,free_quantity,allowed_customer_ids,
- allowed_cities,starts_on,ends_on,active,created_at,updated_at`
+ allowed_cities,exclude_network_customers,starts_on,ends_on,active,created_at,updated_at`
 
 function campaignJson(row) {
   return {
@@ -28,7 +28,7 @@ function campaignJson(row) {
     discountValue: Number(row.discount_value), thresholdBasis: row.threshold_basis,
     thresholdQuantity: Number(row.threshold_quantity), buyQuantity: Number(row.buy_quantity),
     freeQuantity: Number(row.free_quantity), allowedCustomerIds: (row.allowed_customer_ids || []).map(Number),
-    allowedCities: row.allowed_cities || [], startsOn: row.starts_on instanceof Date ? row.starts_on.toISOString().slice(0, 10) : String(row.starts_on).slice(0, 10),
+    allowedCities: row.allowed_cities || [], excludeNetworkCustomers: Boolean(row.exclude_network_customers), startsOn: row.starts_on instanceof Date ? row.starts_on.toISOString().slice(0, 10) : String(row.starts_on).slice(0, 10),
     endsOn: row.ends_on instanceof Date ? row.ends_on.toISOString().slice(0, 10) : String(row.ends_on).slice(0, 10), active: Boolean(row.active),
     createdAt: row.created_at, updatedAt: row.updated_at,
   }
@@ -140,12 +140,12 @@ export function registerCampaignRoutes(app, pool, requireMarketingAccess) {
       const saved = await client.query(
         `UPDATE discount_campaigns SET name=$2,description=$3,rule_type=$4,scope_type=$5,target_values=$6,
          reward_product_codes=$7,reward_items=$18::jsonb,allow_repeat=$19,discount_value=$8,threshold_basis=$9,threshold_quantity=$10,
-         buy_quantity=$11,free_quantity=$12,allowed_customer_ids=$13,allowed_cities=$14,
+         buy_quantity=$11,free_quantity=$12,allowed_customer_ids=$13,allowed_cities=$14,exclude_network_customers=$20,
          starts_on=$15,ends_on=$16,active=$17,updated_at=CURRENT_TIMESTAMP
          WHERE id=$1 AND origin='ecommerce' RETURNING ${campaignFields}`,
         [id,item.name,item.description,item.ruleType,item.scopeType,targets,rewards,item.discountValue,
           item.thresholdBasis,item.ruleType === 'buy_get' ? item.buyQuantity : item.thresholdQuantity,item.buyQuantity,rewardItems.reduce((sum, reward) => sum + reward.quantity, 0) || 1,customerIds,cities,
-          item.startsOn,item.endsOn,item.active,JSON.stringify(rewardItems),item.ruleType === 'buy_get' && item.allowRepeat],
+          item.startsOn,item.endsOn,item.active,JSON.stringify(rewardItems),item.ruleType === 'buy_get' && item.allowRepeat,item.excludeNetworkCustomers],
       )
       await refreshManagedCampaignProducts(client, id)
       await client.query('COMMIT')

@@ -138,6 +138,7 @@ export const couponSchema = z.object({
   maxUses: z.number().int().positive().max(100000000).nullable().default(null),
   maxUsesPerCustomer: z.number().int().positive().max(100000000).nullable().default(1),
   firstOrderOnly: z.boolean().default(false),
+  excludeNetworkCustomers: z.boolean().default(true),
   startsAt: z.string().datetime({ offset: true }).nullable().optional(),
   endsAt: z.string().datetime({ offset: true }).nullable().optional(),
 }).superRefine((value, context) => {
@@ -162,6 +163,7 @@ export const managedCampaignSchema = z.object({
   freeQuantity: z.coerce.number().int().positive().max(1000000).default(1),
   allowedCustomerIds: z.array(z.coerce.number().int().positive()).max(100000).default([]),
   allowedCities: z.array(z.string().trim().min(2).max(120)).max(10000).default([]),
+  excludeNetworkCustomers: z.boolean().default(true),
   startsOn: z.string().date(),
   endsOn: z.string().date(),
   active: z.boolean().default(true),

@@ -195,6 +195,7 @@ export async function initializeDatabase() {
   if (process.env.DATABASE_URL) await pool.query("UPDATE discount_campaigns SET active=FALSE WHERE origin='ecommerce' AND rule_type='buy_get' AND reward_items='[]'::jsonb AND active=TRUE")
   await pool.query("ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS allowed_customer_ids INTEGER[] NOT NULL DEFAULT '{}'")
   await pool.query("ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS allowed_cities TEXT[] NOT NULL DEFAULT '{}'")
+  await pool.query('ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS exclude_network_customers BOOLEAN NOT NULL DEFAULT TRUE')
   await pool.query('CREATE INDEX IF NOT EXISTS idx_discount_campaigns_origin_period ON discount_campaigns(origin,active,starts_on,ends_on)')
   if (process.env.DATABASE_URL) {
     await pool.query(`CREATE TABLE IF NOT EXISTS discount_campaign_customers (
@@ -232,6 +233,7 @@ export async function initializeDatabase() {
     await pool.query('ALTER TABLE coupons ADD COLUMN IF NOT EXISTS max_uses INTEGER')
     await pool.query('ALTER TABLE coupons ADD COLUMN IF NOT EXISTS max_uses_per_customer INTEGER DEFAULT 1')
     await pool.query('ALTER TABLE coupons ADD COLUMN IF NOT EXISTS first_order_only BOOLEAN NOT NULL DEFAULT FALSE')
+    await pool.query('ALTER TABLE coupons ADD COLUMN IF NOT EXISTS exclude_network_customers BOOLEAN NOT NULL DEFAULT TRUE')
     await pool.query('ALTER TABLE coupons DROP CONSTRAINT IF EXISTS coupons_use_limits_check')
     await pool.query('ALTER TABLE coupons ADD CONSTRAINT coupons_use_limits_check CHECK ((max_uses IS NULL OR max_uses > 0) AND (max_uses_per_customer IS NULL OR max_uses_per_customer > 0))')
     await pool.query('CREATE INDEX IF NOT EXISTS idx_order_coupons_coupon_id ON order_coupons(coupon_id)')

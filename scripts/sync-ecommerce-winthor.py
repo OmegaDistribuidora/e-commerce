@@ -602,7 +602,7 @@ def sync_customer_conditions(dsn, token: str) -> set[int]:
             "neighborhood": text(neighborhood),
             "city": text(city),
             "state": text(state).upper()[:2],
-            "salesChannel": "Varejo" if int(number(network_code)) == 31 else "Redes",
+            "salesChannel": "Varejo" if not text(network_code) or int(number(network_code)) == 31 else "Redes",
             "creditLimit": round(number(credit_limit), 2),
             "openTitlesAmount": round(max(0.0, open_titles.get(int(code), 0.0)), 2),
             "openOrdersAmount": round(max(0.0, open_orders.get(int(code), 0.0)), 2),

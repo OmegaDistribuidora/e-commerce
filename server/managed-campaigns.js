@@ -2,10 +2,11 @@ export function normalizedCity(value) {
   return String(value || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR')
 }
 
-export function campaignAllowed(campaign, customerCode, city) {
+export function campaignAllowed(campaign, customerCode, city, isNetworkCustomer = false) {
   const customers = campaign.allowed_customer_ids || []
   const cities = campaign.allowed_cities || []
-  return (!customers.length || (Boolean(customerCode) && customers.map(Number).includes(Number(customerCode))))
+  return (!campaign.exclude_network_customers || !isNetworkCustomer)
+    && (!customers.length || (Boolean(customerCode) && customers.map(Number).includes(Number(customerCode))))
     && (!cities.length || (Boolean(city) && cities.includes(normalizedCity(city))))
 }
 

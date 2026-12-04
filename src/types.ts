@@ -13,6 +13,7 @@ export type Product = {
   masterPackage: string
   unitsPerBox: number
   salesMultiple: number
+  availableForPurchase?: boolean
   minBoxes: number
   unitPrice: number | null
   listUnitPrice: number | null
@@ -71,6 +72,7 @@ export type Coupon = {
   maxUses: number | null
   maxUsesPerCustomer: number | null
   firstOrderOnly: boolean
+  excludeNetworkCustomers: boolean
   scopeType: 'order' | 'products' | 'suppliers' | 'sections'
   targetValues: number[]
   active: boolean
@@ -109,6 +111,7 @@ export type DiscountCampaign = {
   buyQuantity?: number
   freeQuantity?: number
   allowedCities?: string[]
+  excludeNetworkCustomers?: boolean
   branchCode?: string
   active?: boolean
   sourceUpdatedAt?: string | null

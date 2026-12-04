@@ -203,6 +203,7 @@ CREATE TABLE IF NOT EXISTS coupons (
   max_uses INTEGER CHECK (max_uses IS NULL OR max_uses > 0),
   max_uses_per_customer INTEGER DEFAULT 1 CHECK (max_uses_per_customer IS NULL OR max_uses_per_customer > 0),
   first_order_only BOOLEAN NOT NULL DEFAULT FALSE,
+  exclude_network_customers BOOLEAN NOT NULL DEFAULT TRUE,
   starts_at TIMESTAMPTZ,
   ends_at TIMESTAMPTZ,
   created_by_staff_user_id BIGINT REFERENCES staff_users(id),
@@ -306,6 +307,7 @@ CREATE TABLE IF NOT EXISTS discount_campaigns (
   free_quantity INTEGER NOT NULL DEFAULT 1,
   allowed_customer_ids INTEGER[] NOT NULL DEFAULT '{}',
   allowed_cities TEXT[] NOT NULL DEFAULT '{}',
+  exclude_network_customers BOOLEAN NOT NULL DEFAULT TRUE,
   active BOOLEAN NOT NULL DEFAULT TRUE,
   source_updated_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -399,6 +401,7 @@ CREATE INDEX IF NOT EXISTS idx_customers_document ON customers(document);
 CREATE INDEX IF NOT EXISTS idx_customers_email ON customers(email);
 CREATE INDEX IF NOT EXISTS idx_sessions_customer ON sessions(customer_id);
 CREATE INDEX IF NOT EXISTS idx_orders_customer_date ON orders(customer_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_order_items_product_id ON order_items(product_id);
 CREATE INDEX IF NOT EXISTS idx_product_stocks_branch ON product_stocks(branch, product_id);
 CREATE INDEX IF NOT EXISTS idx_staff_sessions_user ON staff_sessions(staff_user_id);
 CREATE INDEX IF NOT EXISTS idx_banners_active_position ON banners(active, position);
