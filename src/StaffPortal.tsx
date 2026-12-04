@@ -205,6 +205,7 @@ export default function StaffPortal() {
   const [customerSearchLoading, setCustomerSearchLoading] = useState(false);
   const [customerLinkDialog, setCustomerLinkDialog] = useState<CustomerLinkDialog | null>(null);
   const [banners, setBanners] = useState<Banner[]>([]);
+  const [bannerPlacementFilter, setBannerPlacementFilter] = useState<"hero" | "catalog">("hero");
   const [campaigns, setCampaigns] = useState<DiscountCampaign[]>([]);
   const [editingBanner, setEditingBanner] = useState<Banner | null>(null);
   const [bannerError, setBannerError] = useState("");
@@ -453,7 +454,7 @@ export default function StaffPortal() {
       Math.max(
         0,
         ...banners
-          .filter((banner) => banner.placement === "hero")
+          .filter((banner) => banner.placement === bannerPlacementFilter)
           .map((banner) => banner.position),
       ) + 1;
     setEditingBanner({
@@ -469,7 +470,7 @@ export default function StaffPortal() {
       navigationPath: "/#produtos",
       position: nextPosition,
       active: true,
-      placement: "hero",
+      placement: bannerPlacementFilter,
       startsAt: null,
       endsAt: null,
     });
@@ -1081,6 +1082,7 @@ export default function StaffPortal() {
           <button className="checkout-button" disabled={loading}>
             {loading ? <LoaderCircle className="spin" /> : "Entrar"}
           </button>
+          <p className="staff-login-legal">Consulte nossa <a href="/privacidade">Política de Privacidade</a> e nossos <a href="/termos-de-uso">Termos de Uso</a>.</p>
         </form>
       </main>
     );
@@ -1624,8 +1626,12 @@ export default function StaffPortal() {
                 <Plus /> Adicionar banner
               </button>
             </div>
+            <div className="banner-placement-filter" role="group" aria-label="Tipo de banner">
+              <button type="button" className={bannerPlacementFilter === "hero" ? "active" : ""} aria-pressed={bannerPlacementFilter === "hero"} onClick={() => setBannerPlacementFilter("hero")}>Principais <span>{banners.filter((banner) => banner.placement === "hero").length}</span></button>
+              <button type="button" className={bannerPlacementFilter === "catalog" ? "active" : ""} aria-pressed={bannerPlacementFilter === "catalog"} onClick={() => setBannerPlacementFilter("catalog")}>Entre produtos <span>{banners.filter((banner) => banner.placement === "catalog").length}</span></button>
+            </div>
             <div className="banner-admin-grid">
-              {banners.map((banner) => (
+              {banners.filter((banner) => banner.placement === bannerPlacementFilter).map((banner) => (
                 <BannerCard
                   key={banner.id}
                   banner={banner}
@@ -1638,6 +1644,7 @@ export default function StaffPortal() {
                 />
               ))}
             </div>
+            {!banners.some((banner) => banner.placement === bannerPlacementFilter) && <div className="staff-empty compact">Nenhum banner deste tipo cadastrado.</div>}
             {editingBanner && (
               <BannerEditorModal
                 banner={editingBanner}
@@ -2170,6 +2177,10 @@ function BannerCard({
   banner: Banner;
   onEdit: () => void;
 }) {
+  const now = Date.now();
+  const expired = banner.active && Boolean(banner.endsAt) && new Date(banner.endsAt!).getTime() <= now;
+  const scheduled = banner.active && !expired && Boolean(banner.startsAt) && new Date(banner.startsAt!).getTime() > now;
+  const status = !banner.active ? "Inativo" : expired ? "Encerrado" : scheduled ? "Agendado" : "Ativo";
   return (
     <button type="button" className="banner-card" onClick={onEdit}>
       <span className="banner-summary-image">
@@ -2192,9 +2203,9 @@ function BannerCard({
         <small>{bannerDestinationLabels[banner.destinationType]}</small>
       </span>
       <span
-        className={`banner-summary-status ${banner.active ? "active" : ""}`}
+        className={`banner-summary-status ${status === "Ativo" ? "active" : ""}`}
       >
-        {banner.active ? "Ativo" : "Inativo"}
+        {status}
       </span>
       <Pencil className="banner-card-edit" />
     </button>
