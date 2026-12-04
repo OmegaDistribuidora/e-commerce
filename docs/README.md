@@ -34,4 +34,4 @@ O cliente navega no catálogo, entra com e-mail e senha (Supabase Auth), monta o
 | API Ômega | API própria (FastAPI) em `C:\Repos\api`, publicada em `https://apiomega.williamfmarinho.com.br` |
 | WTA | Servidor da API oficial do WinThor (`winthor-pedido-venda`), acessado só pela rede interna |
 | RCA 3068 | Vendedor "VENDEDOR E-COMMERCE", usado quando o cliente não tem vendedor 1 ativo, sem indicação, ou quando o WinThor recusa o vendedor escolhido |
-| Código de indicação | `OMEGA-<código do vendedor>`, digitado no checkout; a venda vai para esse vendedor |
+| Código de indicação | `OMEGA-<código do vendedor>` ou só o código, digitado no checkout; a venda vai para esse vendedor |

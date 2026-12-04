@@ -358,12 +358,12 @@ async function televendasScope(principalCode, { refresh = false } = {}) {
   return value
 }
 
-// Codigo de indicacao: OMEGA-<codigo do vendedor>. Vale so vendedor desbloqueado (conferido na API Omega).
+// Codigo de indicacao: OMEGA-<codigo do vendedor> ou so o codigo. Vale so vendedor desbloqueado (conferido na API Omega).
 const DEFAULT_ORDER_SELLER_CODE = Number(process.env.OMEGA_ORDER_SELLER_CODE) || 3068
 const INVALID_REFERRAL_MESSAGE = 'Código de indicação inválido. Confira o código e digite novamente.'
 
 function parseReferralCode(value) {
-  const match = /^OMEGA-?(\d{1,8})$/.exec(String(value || '').toUpperCase().replace(/\s+/g, ''))
+  const match = /^(?:OMEGA-?)?(\d{1,8})$/.exec(String(value || '').toUpperCase().replace(/\s+/g, ''))
   const code = match ? Number(match[1]) : null
   return code && code > 0 ? code : null
 }

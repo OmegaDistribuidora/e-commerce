@@ -30,7 +30,7 @@ A resposta volta na hora, sem esperar o WinThor. O cliente vê a confirmação c
 
 ## Código de indicação
 
-Abaixo do cupom, o cliente pode digitar um código de indicação no formato `OMEGA-<código do vendedor>` (por exemplo `OMEGA-888`).
+Abaixo do cupom, o cliente pode digitar um código de indicação no formato `OMEGA-<código do vendedor>` (por exemplo `OMEGA-888`) ou só o código do vendedor (`888`). Depois de aplicado, o campo mostra sempre `OMEGA-888`.
 
 - Ao aplicar (botão, Enter ou ao sair do campo), o e-commerce consulta a API Ômega (`GET /v1/winthor/vendedores/{codusur}`) e mostra "Vendedor responsável pela indicação: Nome".
 - Vale só vendedor ativo: `PCUSUARI.BLOQUEIO = 'N'`, sem `DTTERMINO` e sem `DTEXCLUSAO`. O 3068 não vale como indicação.

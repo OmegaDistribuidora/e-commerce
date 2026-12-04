@@ -2423,7 +2423,7 @@ function StorePage({
                       onBlur={() => {
                         if (referralDraft && !referral && !referralError) void applyReferral();
                       }}
-                      placeholder="Ex.: OMEGA-123"
+                      placeholder="Ex.: OMEGA-123 ou 123"
                       maxLength={20}
                       disabled={Boolean(referral)}
                       aria-invalid={Boolean(referralError)}
