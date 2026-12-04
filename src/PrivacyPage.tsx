@@ -1,4 +1,4 @@
-import { ChevronRight, MessageCircle, ShieldCheck } from 'lucide-react'
+import { ChevronRight, MessageCircle } from 'lucide-react'
 import LegalPageNav, { type LegalSection } from './LegalPageNav'
 import PublicSiteFooter from './PublicSiteFooter'
 import PublicSiteHeader from './PublicSiteHeader'
@@ -26,7 +26,7 @@ export default function PrivacyPage() {
       <nav className="legal-breadcrumb container" aria-label="Navegação estrutural"><a href="/">Início</a><ChevronRight size={16} /><span aria-current="page">Política de Privacidade</span></nav>
       <section className="privacy-hero">
         <div className="container">
-          <span className="privacy-hero-icon"><ShieldCheck /></span>
+          <span className="privacy-hero-icon"><img src="/assets/legal-privacy-icon.png" alt="" /></span>
           <div>
             <h1>Política de Privacidade</h1>
             <p>Esta política explica, de forma simples, como utilizamos e protegemos os dados necessários para prestar nossos serviços.</p>

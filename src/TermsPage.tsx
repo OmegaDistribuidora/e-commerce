@@ -1,4 +1,4 @@
-import { ChevronRight, ClipboardList, Headset } from 'lucide-react'
+import { ChevronRight, Headset } from 'lucide-react'
 import LegalPageNav, { type LegalSection } from './LegalPageNav'
 import PublicSiteFooter from './PublicSiteFooter'
 import PublicSiteHeader from './PublicSiteHeader'
@@ -26,7 +26,7 @@ export default function TermsPage() {
       <nav className="legal-breadcrumb container" aria-label="Navegação estrutural"><a href="/">Início</a><ChevronRight size={16} /><span aria-current="page">Termos de Uso</span></nav>
       <section className="privacy-hero">
         <div className="container">
-          <span className="privacy-hero-icon"><ClipboardList /></span>
+          <span className="privacy-hero-icon"><img src="/assets/legal-terms-icon.png" alt="" /></span>
           <div>
             <h1>Termos de Uso</h1>
             <p>Conheça as condições para usar a loja, consultar produtos e fazer pedidos com a Ômega Distribuidora.</p>
