@@ -17,10 +17,10 @@ export function verifyPassword(password, storedHash) {
   return actual.length === expected.length && timingSafeEqual(actual, expected)
 }
 
-export function createSession() {
+export function createSession(durationMs = SESSION_DAYS * 24 * 60 * 60 * 1000) {
   const token = randomBytes(32).toString('hex')
   const tokenHash = createHash('sha256').update(token).digest('hex')
-  const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000)
+  const expiresAt = new Date(Date.now() + durationMs)
   return { token, tokenHash, expiresAt }
 }
 

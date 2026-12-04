@@ -8,13 +8,30 @@ const seedUrl = new URL('./seed-data.json', import.meta.url)
 const schemaUrl = new URL('./schema.sql', import.meta.url)
 const bundledProductImagesUrl = new URL('../public/assets/products/', import.meta.url)
 
+// Produção = NODE_ENV=production ou qualquer ambiente do Railway.
+export const isProductionRuntime = process.env.NODE_ENV === 'production'
+  || Boolean(process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_ENVIRONMENT_NAME)
+
+// TLS do banco: com DATABASE_CA_CERT (conteúdo PEM) o certificado do servidor é validado;
+// sem ele, PGSSLMODE=require mantém a criptografia, mas sem validar o certificado.
+function sslConfig(mode, caCert) {
+  // Variáveis de ambiente costumam guardar o PEM numa linha só, com "\n" literal.
+  const ca = String(caCert || '').replace(/\\n/g, '\n').trim()
+  if (ca) return { ca, rejectUnauthorized: true }
+  return mode === 'require' ? { rejectUnauthorized: false } : undefined
+}
+
 function createPool() {
   if (process.env.DATABASE_URL) {
     return new PostgresPool({
       connectionString: process.env.DATABASE_URL,
-      ssl: process.env.PGSSLMODE === 'require' ? { rejectUnauthorized: false } : undefined,
+      ssl: sslConfig(process.env.PGSSLMODE, process.env.DATABASE_CA_CERT),
       max: 10,
     })
+  }
+  // Em produção, nunca cair no banco temporário (dados somem e o admin teria senha padrão).
+  if (isProductionRuntime) {
+    throw new Error('[db] DATABASE_URL ausente em produção: o servidor não vai iniciar com o banco temporário em memória.')
   }
 
   const memoryDb = newDb({ autoCreateForeignKeyIndices: true })
@@ -28,7 +45,7 @@ export const pool = createPool()
 export const sourcePool = process.env.SOURCE_DATABASE_URL
   ? new PostgresPool({
       connectionString: process.env.SOURCE_DATABASE_URL,
-      ssl: process.env.SOURCE_PGSSLMODE === 'require' ? { rejectUnauthorized: false } : undefined,
+      ssl: sslConfig(process.env.SOURCE_PGSSLMODE, process.env.SOURCE_DATABASE_CA_CERT),
       max: 4,
     })
   : null
@@ -394,7 +411,8 @@ async function ensureDefaultBanners() {
 }
 
 async function ensureBootstrapAdmin() {
-  const password = process.env.ADMIN_PASSWORD || (!process.env.DATABASE_URL ? 'Admin@2026' : '')
+  // A senha padrão só existe no banco temporário de desenvolvimento, nunca em produção.
+  const password = process.env.ADMIN_PASSWORD || (!process.env.DATABASE_URL && !isProductionRuntime ? 'Admin@2026' : '')
   if (!password) {
     console.warn('[auth] ADMIN_PASSWORD ausente: a conta administrativa inicial não foi criada.')
     return

@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import express from 'express'
-import { rateLimit } from 'express-rate-limit'
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit'
 import { timingSafeEqual } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -12,7 +12,7 @@ import { purchaseMultiple } from './purchase-multiple.js'
 import { isForwardStage, queueOrderStage, startOrderEmailWorker } from './order-email.js'
 import { clearSessionCookie, clearStaffSessionCookie, createSession, getCookie, hashPassword, hashSessionToken, sessionCookie, staffSessionCookie, verifyPassword } from './auth.js'
 import { findCustomerInvitesByDocument, findSupabaseUserByEmail, inviteSupabaseUser, removeSupabaseUser, updateSupabaseUser, verifySupabaseAccessToken, supabaseAuthConfigured } from './supabase-auth.js'
-import { bannerSchema, bannersBulkSchema, cartQuantitySchema, couponSchema, customerConditionsSyncSchema, customerProfileSchema, customerUpdateSchema, digits, emailCheckSchema, institutionalPageSchema, loginSchema, lookupSchema, orderQuoteSchema, orderSchema, productStocksSyncSchema, productSyncSchema, productTaxAdjustmentsSyncSchema, regionPricesSyncSchema, staffCustomerApproveSchema, staffOrderLinkSchema, staffPasswordSchema, staffTelevendasCodeSchema, staffUserSchema, stockCheckSchema } from './validation.js'
+import { bannerSchema, bannersBulkSchema, cartQuantitySchema, couponSchema, customerConditionsSyncSchema, customerProfileSchema, customerUpdateSchema, digits, institutionalPageSchema, loginSchema, lookupSchema, orderQuoteSchema, orderSchema, productStocksSyncSchema, productSyncSchema, productTaxAdjustmentsSyncSchema, regionPricesSyncSchema, staffCustomerApproveSchema, staffOrderLinkSchema, staffPasswordSchema, staffTelevendasCodeSchema, staffUserSchema, stockCheckSchema } from './validation.js'
 
 const app = express()
 app.set('trust proxy', 1)
@@ -21,6 +21,9 @@ const currentDir = dirname(fileURLToPath(import.meta.url))
 const distDir = resolve(currentDir, '../dist')
 const orderStatusCacheMs = Math.max(1, Number(process.env.ORDER_STATUS_CACHE_MINUTES) || 3) * 60 * 1000
 const stockMaxAgeMs = Math.max(2, Number(process.env.STOCK_MAX_AGE_MINUTES) || 5) * 60 * 1000
+// Sessão da gestão (login próprio): expira após 2 h sem uso e, no máximo, 12 h após o login.
+const STAFF_SESSION_IDLE_HOURS = 2
+const STAFF_SESSION_MAX_HOURS = 12
 const customerOrderStatuses = new Set(['analysis', 'released', 'sent', 'delivered', 'cancelled'])
 
 class RequestError extends Error {
@@ -39,7 +42,6 @@ class OmegaApiError extends Error {
 }
 
 app.disable('x-powered-by')
-app.use(express.json({ limit: '25mb' }))
 
 app.use(async (request, _response, next) => {
   try {
@@ -100,20 +102,45 @@ app.use(async (request, _response, next) => {
     if (request.staff || request.authUser) return next()
     const token = getCookie(request, 'omega_staff')
     if (!token) return next()
+    const tokenHash = hashSessionToken(token)
     const result = await pool.query(
       `SELECT u.id, u.name, u.email, u.role, u.televendas_code
        FROM staff_sessions s
        JOIN staff_users u ON u.id = s.staff_user_id
-       WHERE s.token_hash = $1 AND s.expires_at > CURRENT_TIMESTAMP AND u.active = TRUE
+       WHERE s.token_hash = $1 AND s.expires_at > CURRENT_TIMESTAMP
+         AND s.created_at > CURRENT_TIMESTAMP - INTERVAL '${STAFF_SESSION_MAX_HOURS} hours' AND u.active = TRUE
        LIMIT 1`,
-      [hashSessionToken(token)],
+      [tokenHash],
     )
     request.staff = result.rows[0] ?? null
+    // Sessão deslizante: cada uso renova a validade por mais 2 h, sem passar de 12 h do login.
+    // Só grava quando faltam menos de 110 min, para não escrever no banco a cada requisição.
+    if (request.staff) {
+      await pool.query(
+        `UPDATE staff_sessions SET expires_at = CASE
+           WHEN created_at + INTERVAL '${STAFF_SESSION_MAX_HOURS} hours' < CURRENT_TIMESTAMP + INTERVAL '${STAFF_SESSION_IDLE_HOURS} hours'
+             THEN created_at + INTERVAL '${STAFF_SESSION_MAX_HOURS} hours'
+           ELSE CURRENT_TIMESTAMP + INTERVAL '${STAFF_SESSION_IDLE_HOURS} hours' END
+         WHERE token_hash = $1 AND expires_at < CURRENT_TIMESTAMP + INTERVAL '110 minutes'`,
+        [tokenHash],
+      )
+    }
     return next()
   } catch (error) {
     return next(error)
   }
 })
+
+// Corpo das requisições: 2 MB para rotas públicas e de clientes (um carrinho grande usa poucos KB).
+// 25 MB só depois de autenticar: gestão (envio de imagens) e integrações com token (cargas do WinThor).
+const smallJsonBody = express.json({ limit: '2mb' })
+const largeJsonBody = express.json({ limit: '25mb' })
+function allowsLargeBody(request) {
+  if (request.path.startsWith('/api/integrations/')) return validIntegrationToken(request)
+  if (request.path.startsWith('/api/staff/')) return Boolean(request.staff)
+  return false
+}
+app.use((request, response, next) => (allowsLargeBody(request) ? largeJsonBody : smallJsonBody)(request, response, next))
 
 // Exibe só parte do e-mail oficial (ex.: jo****ste@g**.com) para quem pediu o acesso.
 function maskEmail(email) {
@@ -213,6 +240,53 @@ function requireTelevendasAccess(request, response, next) {
   if (!request.staff) return response.status(401).json({ message: 'Entre na área de gestão para continuar.' })
   if (!['ADMIN', 'TELEVENDAS'].includes(request.staff.role)) return response.status(403).json({ message: 'Este perfil não possui acesso aos carrinhos.' })
   return next()
+}
+
+// Login com senha: limite por IP (todas as contas) e por e-mail (uma conta só).
+// Só as tentativas que falham contam; um login certo não gasta o limite.
+const loginLimitMessage = { message: 'Muitas tentativas de login. Aguarde 15 minutos e tente novamente.' }
+const loginIpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  skipSuccessfulRequests: true,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: loginLimitMessage,
+})
+const loginEmailLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  skipSuccessfulRequests: true,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: (request) => {
+    const email = String(request.body?.email || '').trim().toLowerCase().slice(0, 180)
+    return email ? `email:${email}` : `ip:${ipKeyGenerator(request.ip || '')}`
+  },
+  message: loginLimitMessage,
+})
+const loginLimiters = [loginIpLimiter, loginEmailLimiter]
+
+function logFailedLogin(kind, email, request) {
+  console.warn(`[auth] login ${kind} recusado: ${maskEmail(email)} (IP ${request.ip || 'desconhecido'})`)
+}
+
+// Cupons: até 15 códigos inexistentes por cliente a cada 15 min (impede testar códigos em massa).
+// Só conta quando o código não existe; recalcular o carrinho com um cupom válido não gasta o limite.
+const couponLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 15,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  skip: (request) => !String(request.body?.couponCode || '').trim(),
+  skipSuccessfulRequests: true,
+  requestWasSuccessful: (_request, response) => !response.locals.invalidCoupon,
+  keyGenerator: (request) => (request.customer?.id ? `customer:${request.customer.id}` : `ip:${ipKeyGenerator(request.ip || '')}`),
+  message: { message: 'Muitas tentativas de cupom inválido. Aguarde 15 minutos e tente novamente.' },
+})
+
+function markInvalidCoupon(response, error) {
+  if (error?.code === 'INVALID_COUPON') response.locals.invalidCoupon = true
 }
 
 const authLinkLimiter = rateLimit({
@@ -793,10 +867,22 @@ function decodeBannerImage(dataUrl, allowGif = false, maxSizeMb = 5) {
   if (!dataUrl) return null
   const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl)
   if (!match) throw new Error('Imagem inválida. Use PNG, JPG ou WEBP.')
-  if (match[1] === 'image/gif' && !allowGif) throw new Error('GIF animado é permitido somente no banner principal.')
   const data = Buffer.from(match[2], 'base64')
   if (!data.length || data.length > maxSizeMb * 1024 * 1024) throw new Error(`A imagem deve ter no máximo ${maxSizeMb} MB.`)
-  return { mime: match[1], data }
+  // O tipo gravado é o real (pela assinatura do arquivo), não o declarado pelo navegador:
+  // um JPEG salvo com extensão .png continua aceito, mas um arquivo que não é imagem é recusado.
+  const mime = detectImageMime(data)
+  if (!mime) throw new Error('O arquivo não é uma imagem PNG, JPG ou WEBP válida.')
+  if (mime === 'image/gif' && !allowGif) throw new Error('GIF animado é permitido somente no banner principal.')
+  return { mime, data }
+}
+
+function detectImageMime(data) {
+  if (data.length > 8 && data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png'
+  if (data.length > 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return 'image/jpeg'
+  if (data.length > 12 && data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP') return 'image/webp'
+  if (data.length > 6 && ['GIF87a', 'GIF89a'].includes(data.toString('ascii', 0, 6))) return 'image/gif'
+  return null
 }
 
 function institutionalPageJson(row) {
@@ -1173,7 +1259,7 @@ async function applyCoupon(database, couponCode, lines, customerId, { lock = fal
     [code],
   )
   const coupon = result.rows[0]
-  if (!coupon) throw new RequestError('Cupom inválido, inativo ou fora do período de utilização.')
+  if (!coupon) throw new RequestError('Cupom inválido, inativo ou fora do período de utilização.', 400, 'INVALID_COUPON')
   if (coupon.exclude_network_customers && isNetworkCustomer) throw new RequestError('Este cupom não está disponível para o seu cadastro.', 403)
   if (coupon.first_order_only) {
     const priorOrder = await database.query(
@@ -1459,42 +1545,10 @@ function validIntegrationToken(request) {
   return expectedBuffer.length === receivedBuffer.length && timingSafeEqual(expectedBuffer, receivedBuffer)
 }
 
-app.post('/api/auth/check-email', publicLookupLimiter, async (request, response, next) => {
-  try {
-    const parsed = emailCheckSchema.safeParse(request.body)
-    if (!parsed.success) return response.status(400).json({ message: parsed.error.issues[0].message })
-    const email = parsed.data.email
-    const [staffResult, customerResult] = await Promise.all([
-      pool.query(
-        'SELECT id FROM staff_users WHERE LOWER(email)=LOWER($1) AND active=TRUE LIMIT 1',
-        [email],
-      ),
-      pool.query(
-        `SELECT id, supabase_user_id
-         FROM customers WHERE LOWER(email)=LOWER($1) AND active=TRUE
-         ORDER BY CASE WHEN supabase_user_id IS NOT NULL THEN 0 ELSE 1 END
-         LIMIT 1`,
-        [email],
-      ),
-    ])
-    if (staffResult.rows.length) {
-      return response.json({ exists: true, accountType: 'staff' })
-    }
-    if (customerResult.rows[0]?.supabase_user_id) {
-      return response.json({ exists: true, accountType: 'customer' })
-    }
-    const authUser = await findSupabaseUserByEmail(email)
-    if (authUser) {
-      return response.json({
-        exists: true,
-        accountType: authUser.user_metadata?.account_type === 'staff' ? 'staff' : 'customer',
-      })
-    }
-    return response.json({ exists: false, existingCustomerRecord: Boolean(customerResult.rows.length) })
-  } catch (error) {
-    return next(error)
-  }
-})
+// Desativada: revelava quais e-mails são da gestão. A tela de login não usa mais esta consulta.
+app.post('/api/auth/check-email', (_request, response) => response.status(410).json({
+  message: 'Entre pela página de login da loja.',
+}))
 
 app.post('/api/auth/link', authLinkLimiter, async (request, response, next) => {
   if (request.authError) return response.status(401).json({ message: 'Sua sessão expirou. Entre novamente.' })
@@ -1717,7 +1771,7 @@ app.post('/api/auth/link', authLinkLimiter, async (request, response, next) => {
   }
 })
 
-app.post('/api/auth/login', async (request, response, next) => {
+app.post('/api/auth/login', loginLimiters, async (request, response, next) => {
   try {
     if (supabaseAuthConfigured()) {
       return response.status(410).json({ message: 'Entre pela página de login da loja.' })
@@ -1735,6 +1789,7 @@ app.post('/api/auth/login', async (request, response, next) => {
     )
     const customer = result.rows[0]
     if (!customer || !verifyPassword(parsed.data.password, customer.password_hash)) {
+      logFailedLogin('de cliente', parsed.data.email, request)
       return response.status(401).json({ message: 'E-mail ou senha incorretos.' })
     }
     const session = createSession()
@@ -1797,7 +1852,7 @@ app.patch('/api/customer/profile', async (request, response, next) => {
   }
 })
 
-app.post('/api/staff/auth/login', async (request, response, next) => {
+app.post('/api/staff/auth/login', loginLimiters, async (request, response, next) => {
   try {
     const parsed = loginSchema.safeParse(request.body)
     if (!parsed.success) return response.status(400).json({ message: parsed.error.issues[0].message })
@@ -1808,12 +1863,14 @@ app.post('/api/staff/auth/login', async (request, response, next) => {
     )
     const staff = result.rows[0]
     if (!staff || !verifyPassword(parsed.data.password, staff.password_hash)) {
+      if (staff) logFailedLogin('da gestão', parsed.data.email, request)
       return response.status(401).json({ message: 'E-mail ou senha incorretos.' })
     }
-    const session = createSession()
+    const session = createSession(STAFF_SESSION_MAX_HOURS * 60 * 60 * 1000)
     await pool.query(
-      'INSERT INTO staff_sessions (token_hash, staff_user_id, expires_at) VALUES ($1,$2,$3)',
-      [session.tokenHash, staff.id, session.expiresAt],
+      `INSERT INTO staff_sessions (token_hash, staff_user_id, expires_at, created_at)
+       VALUES ($1,$2,CURRENT_TIMESTAMP + INTERVAL '${STAFF_SESSION_IDLE_HOURS} hours',CURRENT_TIMESTAMP)`,
+      [session.tokenHash, staff.id],
     )
     response.setHeader('Set-Cookie', staffSessionCookie(session.token, session.expiresAt))
     return response.json({ user: staffJson(staff) })
@@ -1852,6 +1909,12 @@ app.put('/api/staff/password', requireStaff, async (request, response, next) => 
     await pool.query(
       'UPDATE staff_users SET password_hash=$2, updated_at=CURRENT_TIMESTAMP WHERE id=$1',
       [request.staff.id, hashPassword(parsed.data.newPassword)],
+    )
+    // Encerra as outras sessões do usuário: quem tinha uma sessão roubada perde o acesso.
+    const currentToken = getCookie(request, 'omega_staff')
+    await pool.query(
+      'DELETE FROM staff_sessions WHERE staff_user_id=$1 AND token_hash<>$2',
+      [request.staff.id, currentToken ? hashSessionToken(currentToken) : ''],
     )
     return response.status(204).end()
   } catch (error) {
@@ -2656,7 +2719,7 @@ app.post('/api/integrations/stocks/sync', async (request, response, next) => {
   }
 })
 
-app.post('/api/customer/quote', async (request, response, next) => {
+app.post('/api/customer/quote', couponLimiter, async (request, response, next) => {
   if (rejectStaffPurchase(request, response)) return
   if (!request.customer) return response.status(401).json({ message: 'Entre na sua conta para calcular o pedido.' })
   const parsed = orderQuoteSchema.safeParse(request.body)
@@ -2687,7 +2750,10 @@ app.post('/api/customer/quote', async (request, response, next) => {
     // Sem plano escolhido: o de menor total entre os que atingem o proprio pedido minimo.
     const reachable = available.filter((quote) => quote.subtotal >= quote.plan.minOrder)
     const selected = requested ? quotes.find((quote) => quote.plan.code === requested) : reachable[0] || available[0] || quotes[0]
-    if (selected.error) return response.status(selected.error.status).json({ message: selected.error.message })
+    if (selected.error) {
+      markInvalidCoupon(response, selected.error)
+      return response.status(selected.error.status).json({ message: selected.error.message })
+    }
     return response.json({
       paymentPlan: { code: selected.plan.code, label: selected.plan.label, minOrder: selected.plan.minOrder },
       items: selected.lines.map((line) => ({
@@ -4218,7 +4284,7 @@ app.all(/^\/api\/staff\/categories(?:\/.*)?$/, requireStaff, (_request, response
   response.status(410).json({ message: 'As categorias manuais foram desativadas. Use os departamentos e seções disponíveis no catálogo.' })
 ))
 
-app.get('/api/staff/categories', requireStaff, async (_request, response, next) => {
+app.get('/api/staff/categories', requireMarketingAccess, async (_request, response, next) => {
   try {
     const categoriesResult = await pool.query(
       `SELECT id, name, position, active, created_at, updated_at
@@ -4244,7 +4310,7 @@ app.get('/api/staff/categories', requireStaff, async (_request, response, next) 
   }
 })
 
-app.post('/api/staff/categories', requireStaff, async (request, response, next) => {
+app.post('/api/staff/categories', requireMarketingAccess, async (request, response, next) => {
   try {
     const parsed = categorySchema.safeParse(request.body)
     if (!parsed.success) return response.status(400).json({ message: parsed.error.issues[0].message })
@@ -4263,7 +4329,7 @@ app.post('/api/staff/categories', requireStaff, async (request, response, next) 
   }
 })
 
-app.delete('/api/staff/categories/:id', requireStaff, async (request, response, next) => {
+app.delete('/api/staff/categories/:id', requireMarketingAccess, async (request, response, next) => {
   try {
     const result = await pool.query('DELETE FROM catalog_categories WHERE id=$1 RETURNING id', [request.params.id])
     if (!result.rows.length) return response.status(404).json({ message: 'Categoria não encontrada.' })
@@ -4273,7 +4339,7 @@ app.delete('/api/staff/categories/:id', requireStaff, async (request, response, 
   }
 })
 
-app.put('/api/staff/categories/:id/products', requireStaff, async (request, response, next) => {
+app.put('/api/staff/categories/:id/products', requireMarketingAccess, async (request, response, next) => {
   const parsed = categoryProductsSchema.safeParse(request.body)
   if (!parsed.success) return response.status(400).json({ message: parsed.error.issues[0].message })
   const productIds = [...new Set(parsed.data.productIds)]
@@ -4700,7 +4766,7 @@ app.delete('/api/staff/banners/:id', requireMarketingAccess, async (request, res
   }
 })
 
-app.post('/api/orders', async (request, response, next) => {
+app.post('/api/orders', couponLimiter, async (request, response, next) => {
   if (rejectStaffPurchase(request, response)) return
   if (!request.customer) return response.status(401).json({ message: 'Entre na sua conta para finalizar o pedido.' })
   if ((request.customer.registration_status || 'approved') !== 'approved') {
@@ -4850,6 +4916,7 @@ app.post('/api/orders', async (request, response, next) => {
     })
   } catch (error) {
     await client.query('ROLLBACK')
+    markInvalidCoupon(response, error)
     if (error instanceof RequestError) return response.status(error.status).json({ message: error.message })
     next(error)
   } finally {
@@ -4877,6 +4944,12 @@ if (existsSync(distDir)) {
 }
 
 app.use((error, _request, response, _next) => {
+  if (error?.type === 'entity.too.large') {
+    return response.status(413).json({ message: 'Os dados enviados são grandes demais. Reduza o tamanho e tente novamente.' })
+  }
+  if (error?.type === 'entity.parse.failed') {
+    return response.status(400).json({ message: 'Dados inválidos.' })
+  }
   console.error(error)
   response.status(500).json({ message: 'Não foi possível concluir a operação. Tente novamente.' })
 })

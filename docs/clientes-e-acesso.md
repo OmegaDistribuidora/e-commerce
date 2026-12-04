@@ -2,10 +2,12 @@
 
 ## Login
 
-Clientes e equipe usam a mesma tela de login da loja. A tela pergunta o e-mail primeiro (`POST /api/auth/check-email`) e descobre se é conta de cliente, conta interna ou e-mail ainda sem acesso.
+Clientes e equipe usam a mesma tela de login da loja. A tela tenta primeiro o login do Supabase e, se ele recusar, o login próprio da gestão. A antiga consulta `POST /api/auth/check-email` foi desativada (responde 410) porque revelava quais e-mails são da gestão.
+
+O login com senha da gestão (`POST /api/staff/auth/login`) aceita no máximo 20 falhas por IP e 5 falhas por e-mail a cada 15 minutos; depois disso responde 429. Falhas em contas da gestão ficam registradas no log do servidor com o e-mail mascarado e o IP.
 
 - **Clientes** entram pelo Supabase Auth. O navegador recebe o token do Supabase, e o backend valida o JWT em toda requisição e encontra o cliente por `customers.supabase_user_id`.
-- **Equipe interna** pode entrar pelo Supabase (quando o usuário interno tem `supabase_user_id`) ou pelo login próprio da gestão (`POST /api/staff/auth/login`), com senha `scrypt` e sessão em cookie HTTP-only `omega_staff`.
+- **Equipe interna** pode entrar pelo Supabase (quando o usuário interno tem `supabase_user_id`) ou pelo login próprio da gestão (`POST /api/staff/auth/login`), com senha `scrypt` e sessão em cookie HTTP-only `omega_staff`. Essa sessão vale até 2 horas sem uso e no máximo 12 horas desde o login; trocar a senha encerra as outras sessões do usuário.
 - Um mesmo e-mail nunca pode ser de cliente e de usuário interno ao mesmo tempo. O backend recusa nos dois sentidos.
 - Usuários internos podem ver o catálogo e as ofertas, mas não podem montar carrinho nem fazer pedido.
 
