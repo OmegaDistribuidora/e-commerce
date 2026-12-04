@@ -76,11 +76,43 @@ Tudo é lido do WinThor na hora (`load_context` e `build_wta_payload` em `C:\Rep
 
 - `orderIdHube` e `orderIdMktplace` = `hubId`;
 - `saleOrigin` = `W` (web);
-- `seller` = 3068 (RCA "VENDEDOR E-COMMERCE");
+- `seller` = vendedor escolhido pela API Ômega (veja [Vendedor do pedido](#vendedor-do-pedido));
 - `permissions.acceptOrderWithoutTax` = `false`;
 - por item: `productSKUERPReferenceKey` = `<código auxiliar>-<código do produto>`, `quantity`, `sellPrice`, `tablePrice`, `discountValue` (diferença entre tabela e venda, quando houver), `warehouseBranchId` e `gift` = `false`.
 
 O login no WTA (`/winthor/autenticacao/v1/login`, senha em MD5 maiúsculo) é feito a cada operação, e o logout no fim.
+
+### Vendedor do pedido
+
+A API Ômega escolhe o vendedor (`seller`) de cada pedido, nesta ordem:
+
+| Situação | Vendedor | Motivo gravado no e-commerce |
+|---|---|---|
+| O cliente digitou um código de indicação válido (`OMEGA-<código>`) | O vendedor indicado | `preferred` |
+| Sem indicação, e o `PCCLIENT.CODUSUR1` do cliente está ativo | O vendedor 1 do cliente | `customer` |
+| Sem indicação e cliente sem `CODUSUR1` | 3068 | `no_customer_seller` |
+| Sem indicação e vendedor 1 bloqueado, com término ou excluído | 3068 | `customer_seller_inactive` |
+| Indicação que deixou de valer entre o checkout e o envio | 3068 | `preferred_invalid` |
+| O WinThor **recusou** o pedido com o vendedor escolhido | 3068 (reenvio único) | `seller_refused` |
+
+- **Vendedor ativo** = `PCUSUARI.BLOQUEIO = 'N'`, `DTTERMINO` vazia e `DTEXCLUSAO` vazia.
+- **Reenvio com o 3068:** só acontece quando o WinThor recusa claramente (o pedido não entrou). Quando a resposta do WTA se perde, não há reenvio: a API procura o pedido pelo `NUMPEDHUBE`, como antes, para nunca duplicar.
+- **Bonificação:** vai para o mesmo vendedor que a venda recebeu (o e-commerce manda esse vendedor como `preferredSeller`).
+- **Número do pedido:** sai da sequência do vendedor (`PCUSUARI.PROXNUMPED`). Pedidos do vendedor 311, por exemplo, ficam com NUMPED 311xxxxxx.
+- A gestão vê, em cada pedido, a indicação e o vendedor usado no WinThor, com o motivo.
+
+### Como achar os pedidos do e-commerce no WinThor
+
+Como o vendedor agora varia, **não filtre pelo RCA 3068**. Use o identificador que o e-commerce grava em todo pedido:
+
+```sql
+SELECT * FROM pcpedc WHERE numpedhube LIKE 'ECOMMERCE-%';
+
+-- PCMOV não tem coluna de origem: ligue pelo número do pedido
+SELECT m.* FROM pcmov m JOIN pcpedc p ON p.numped = m.numped WHERE p.numpedhube LIKE 'ECOMMERCE-%';
+```
+
+`ORIGEMPED = 'W'` continua sendo gravado. Em dezembro de 2026, os únicos pedidos com W eram os do e-commerce (os demais são F, força de vendas, e T, telemarketing), mas W significa apenas "web" e pode ser usado por outra integração no futuro.
 
 ### Proteção contra duplicidade
 
@@ -141,7 +173,7 @@ O `.env` é relido a cada pedido: ligar ou desligar o envio não exige reiniciar
 | `ORDER_API_KEY` | Mesma chave de `OMEGA_ORDER_API_KEY` |
 | `WTA_URL` | Endereço do WTA (padrão `http://10.85.113.33`) |
 | `WTA_LOGIN`, `WTA_PASSWORD_MD5` | Usuário do WinThor usado pela integração e a senha em MD5 maiúsculo |
-| `ORDER_SELLER_CODE` | RCA dos pedidos (padrão 3068) |
+| `ORDER_SELLER_CODE` | Vendedor padrão, usado quando não há vendedor do cliente ou indicação válida (padrão 3068) |
 | `ORDER_BONUS_PLAN`, `ORDER_BONUS_CHARGING` | Plano e cobrança da bonificação (padrão 8 e BNF) |
 | `ORDER_MAX_TOTAL`, `ORDER_MAX_DISCOUNT_PERCENT` | Limites por pedido (padrão 100000 e 60) |
 | `ORDER_WTA_TIMEOUT_SECONDS` | Tempo limite de cada chamada ao WTA (padrão 90) |

@@ -4,10 +4,12 @@ import InstitutionalEditor from "./InstitutionalEditor";
 import CouponManager from "./CouponManager";
 import CampaignManager from "./CampaignManager";
 import FeaturedProductsManager from "./FeaturedProductsManager";
+import ReferralManager from "./ReferralManager";
 import { ImageOff } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Handshake,
   RefreshCw,
   ShoppingCart,
   BadgePercent,
@@ -69,6 +71,7 @@ type Tab =
   | "institutional"
   | "categories"
   | "users"
+  | "referrals"
   | "settings";
 
 type AbandonedCart = {
@@ -1664,6 +1667,7 @@ export default function StaffPortal() {
           </section>
         )}
         {tab === "institutional" && <InstitutionalEditor />}
+        {tab === "referrals" && ["ADMIN", "COMERCIAL"].includes(user.role) && <ReferralManager />}
         {tab === "users" && user.role === "ADMIN" && (
           <section className="users-admin">
             <form className="staff-form create-user-form" onSubmit={createUser}>
@@ -1888,6 +1892,7 @@ const staffNavGroups: {
     items: [
       { tab: "coupons", label: "Cupons", icon: BadgePercent, roles: ["ADMIN", "COMERCIAL"] },
       { tab: "campaigns", label: "Clube de Ofertas", icon: Tag, roles: ["ADMIN", "COMERCIAL", "MARKETING"] },
+      { tab: "referrals", label: "Indicação", icon: Handshake, roles: ["ADMIN", "COMERCIAL"] },
     ],
   },
   {
@@ -1920,6 +1925,7 @@ const staffTabTitles: Record<Tab, string> = {
   banners: "Banners da loja",
   institutional: "Conteúdo institucional",
   users: "Usuários internos",
+  referrals: "Vendas por indicação",
   settings: "Configurações da conta",
 };
 
@@ -1949,6 +1955,17 @@ function userInitials(name: string) {
   const first = parts[0][0];
   const last = parts.length > 1 ? parts[parts.length - 1][0] : parts[0][1] || "";
   return `${first}${last}`.toUpperCase();
+}
+
+function sellerReasonLabel(reason?: string) {
+  return ({
+    customer: "vendedor 1 do cliente",
+    preferred: "vendedor indicado",
+    preferred_invalid: "indicação inválida no envio; vendedor padrão",
+    no_customer_seller: "cliente sem vendedor 1; vendedor padrão",
+    customer_seller_inactive: "vendedor 1 bloqueado; vendedor padrão",
+    seller_refused: "vendedor recusado pelo WinThor; vendedor padrão",
+  } as Record<string, string>)[reason || ""] || "";
 }
 
 function StaffOrderCard({
@@ -2004,6 +2021,19 @@ function StaffOrderCard({
           <b>Pagamento</b>
           {[order.chargingLabel, paymentLabel(order.paymentPlan)].filter(Boolean).join(" · ")}
           <br />
+          {order.referral && (
+            <>
+              <b>Indicação</b>
+              OMEGA-{order.referral.sellerCode} · {order.referral.sellerName}
+            </>
+          )}
+          {order.sellerCode != null && (
+            <>
+              <b>Vendedor no WinThor</b>
+              {order.sellerCode}
+              {sellerReasonLabel(order.sellerReason) && ` · ${sellerReasonLabel(order.sellerReason)}`}
+            </>
+          )}
           <b>Status para o cliente</b>
           {orderStatusLabel(order.status)}
           {order.deliveryDate && order.status !== "cancelled" && (

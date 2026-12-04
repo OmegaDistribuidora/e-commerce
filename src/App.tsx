@@ -29,6 +29,7 @@ import {
   Store,
   Truck,
   Trash2,
+  UserCheck,
   X,
 } from "lucide-react";
 import AccountPage from "./AccountPage";
@@ -200,6 +201,11 @@ function StorePage({
   const [minimumAlert, setMinimumAlert] = useState<{ plan: string; minimum: number; missing: number } | null>(null);
   const [couponDraft, setCouponDraft] = useState("");
   const [appliedCouponCode, setAppliedCouponCode] = useState("");
+  // Codigo de indicacao (OMEGA-<vendedor>): a venda vai para o vendedor indicado.
+  const [referralDraft, setReferralDraft] = useState("");
+  const [referral, setReferral] = useState<{ code: string; sellerName: string } | null>(null);
+  const [referralError, setReferralError] = useState("");
+  const [referralChecking, setReferralChecking] = useState(false);
   const [quoting, setQuoting] = useState(false);
   const [loadingConditions, setLoadingConditions] = useState(false);
   const [orderNumber, setOrderNumber] = useState("");
@@ -1135,9 +1141,45 @@ function StorePage({
     }
   }
 
+  async function applyReferral() {
+    const code = referralDraft.trim();
+    if (!code || referralChecking) return;
+    setReferralChecking(true);
+    setReferralError("");
+    try {
+      const response = await authenticatedFetch("/api/customer/referral-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (data.code === "INVALID_REFERRAL") setReferralDraft("");
+        throw new Error(data.message || "Não foi possível validar o código de indicação.");
+      }
+      setReferral({ code: data.referral.code, sellerName: data.referral.sellerName });
+      setReferralDraft(data.referral.code);
+    } catch (error) {
+      setReferral(null);
+      setReferralError(error instanceof Error ? error.message : "Não foi possível validar o código de indicação.");
+    } finally {
+      setReferralChecking(false);
+    }
+  }
+
+  function removeReferral() {
+    setReferral(null);
+    setReferralDraft("");
+    setReferralError("");
+  }
+
   async function submitOrder(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!customer) return;
+    if (referralDraft.trim() && !referral) {
+      setOrderError("Aplique o código de indicação ou apague o campo antes de finalizar.");
+      return;
+    }
     setSendingOrder(true);
     setOrderError("");
     const form = new FormData(event.currentTarget);
@@ -1149,6 +1191,7 @@ function StorePage({
           customerId: customer.id,
           paymentPlan: form.get("paymentPlan"),
           couponCode: appliedCouponCode,
+          referralCode: referral?.code || "",
           notes: form.get("notes"),
           items: cart.filter((item) => !item.isGift).map((item) => ({
             productId: item.id,
@@ -1157,8 +1200,16 @@ function StorePage({
         }),
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.message);
+      if (!response.ok) {
+        if (data.code === "INVALID_REFERRAL") {
+          setReferral(null);
+          setReferralDraft("");
+          setReferralError(data.message);
+        }
+        throw new Error(data.message);
+      }
       setOrderNumber(data.order.number);
+      removeReferral();
       setOrderBonusItems(Number(data.order.bonusItems || 0));
       setCart([]);
       setCheckoutOpen(false);
@@ -2351,6 +2402,39 @@ function StorePage({
                   </div>
                 </label>
                 {quote?.coupon && <p><BadgePercent size={17} /><span><strong>{quote.coupon.code}</strong> · {quote.coupon.description}</span><b>- {money.format(quote.coupon.discountAmount)}</b><button type="button" onClick={() => { setCouponDraft(""); void requestQuote(quote.paymentPlan.code, "") }} aria-label="Remover cupom"><X size={15} /></button></p>}
+              </div>
+              <div className="checkout-coupon checkout-referral">
+                <label>
+                  Código de indicação
+                  <div>
+                    <input
+                      value={referralDraft}
+                      onChange={(event) => {
+                        setReferralDraft(event.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ""));
+                        setReferralError("");
+                        if (referral) setReferral(null);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          void applyReferral();
+                        }
+                      }}
+                      onBlur={() => {
+                        if (referralDraft && !referral && !referralError) void applyReferral();
+                      }}
+                      placeholder="Ex.: OMEGA-123"
+                      maxLength={20}
+                      disabled={Boolean(referral)}
+                      aria-invalid={Boolean(referralError)}
+                    />
+                    <button type="button" className="secondary-button" disabled={referralChecking || !referralDraft || Boolean(referral)} onClick={() => void applyReferral()}>
+                      {referralChecking ? <LoaderCircle className="spin" /> : "Aplicar"}
+                    </button>
+                  </div>
+                </label>
+                {referral && <p><UserCheck size={17} /><span>Vendedor responsável pela indicação: <strong>{referral.sellerName}</strong></span><b /><button type="button" onClick={removeReferral} aria-label="Remover código de indicação"><X size={15} /></button></p>}
+                {referralError && <small className="checkout-referral-error" role="alert">{referralError}</small>}
               </div>
               <div
                 className={`checkout-credit ${checkoutTotal > commercialConditions.availableCredit ? "exceeded" : ""}`}

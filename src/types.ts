@@ -313,6 +313,10 @@ export type Order = {
   cancelledAt?: string | null
   cancelledBy?: string
   canCancel?: boolean
+  // Codigo de indicacao do cliente e vendedor usado no WinThor (motivo: customer, preferred, seller_refused...).
+  referral?: { sellerCode: number; sellerName: string } | null
+  sellerCode?: number | null
+  sellerReason?: string
   customer: Pick<Customer, 'id' | 'legalName' | 'tradeName' | 'document' | 'email' | 'phone'>
   items: OrderItem[]
 }

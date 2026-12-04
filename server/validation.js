@@ -103,6 +103,7 @@ export const orderSchema = z.object({
   paymentPlan: z.string().trim().min(1, 'Selecione um plano de pagamento').max(30),
   notes: z.string().trim().max(1000).optional().default(''),
   couponCode: z.string().trim().toUpperCase().max(40).optional().default(''),
+  referralCode: z.string().trim().toUpperCase().max(20).optional().default(''),
   items: z.array(z.object({
     productId: z.coerce.number().int().positive(),
     quantity: z.coerce.number().int().positive().max(100000),

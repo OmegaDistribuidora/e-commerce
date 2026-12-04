@@ -17,7 +17,7 @@ Não existe boleto à vista nem cheque.
 1. Confere a sessão: cliente aprovado. Usuário interno não compra.
 2. Lê as condições comerciais com trava. Recusa se não existirem, se tiverem mais de 45 minutos ou se o cliente estiver bloqueado.
 3. Confere se o plano escolhido está liberado ao cliente e deriva a cobrança.
-4. Recalcula os itens: preço da região e do plano, acréscimo de isento, múltiplo de venda, fornecedores restritos, campanhas e brindes. Depois aplica o cupom.
+4. Recalcula os itens: preço da região e do plano, acréscimo de isento, múltiplo de venda, fornecedores restritos, campanhas e brindes. Depois aplica o cupom. O código de indicação, se houver, é conferido de novo na API Ômega antes de abrir a transação.
 5. Recusa subtotal abaixo do pedido mínimo do plano escolhido (`PCPLPAG.VLMINPEDIDO`; veja [Pedido mínimo](catalogo-precos-estoque.md#pedido-mínimo)) e total acima do crédito disponível.
 6. Trava o checkout da filial de estoque e confere o saldo de todos os itens, inclusive brindes.
 7. Separa os itens: **pagos** (valor maior que zero) e **grátis** (brindes de campanha ou itens zerados por desconto).
@@ -27,6 +27,23 @@ Não existe boleto à vista nem cheque.
 11. `COMMIT`. Só depois do commit o envio ao WinThor começa em segundo plano; veja [Integração com o WinThor](integracao-winthor.md).
 
 A resposta volta na hora, sem esperar o WinThor. O cliente vê a confirmação com o total, o plano, a cobrança e, se houver, o aviso de que os itens grátis seguem num pedido de bonificação.
+
+## Código de indicação
+
+Abaixo do cupom, o cliente pode digitar um código de indicação no formato `OMEGA-<código do vendedor>` (por exemplo `OMEGA-888`).
+
+- Ao aplicar (botão, Enter ou ao sair do campo), o e-commerce consulta a API Ômega (`GET /v1/winthor/vendedores/{codusur}`) e mostra "Vendedor responsável pela indicação: Nome".
+- Vale só vendedor ativo: `PCUSUARI.BLOQUEIO = 'N'`, sem `DTTERMINO` e sem `DTEXCLUSAO`. O 3068 não vale como indicação.
+- Código inválido mostra "Código de indicação inválido..." e o campo é limpo para digitar de novo. O pedido não fecha com um código digitado e não aplicado.
+- A consulta exige cliente logado e aprovado e tem limite de 20 tentativas a cada 15 minutos.
+- O código vale só para aquele pedido (não fica no cadastro). Ele é gravado no pedido (`orders.referral_seller_code` e `referral_seller_name`) e a venda vai para esse vendedor no WinThor. Veja [Vendedor do pedido](integracao-winthor.md#vendedor-do-pedido).
+
+### Aba Indicação (gestão)
+
+ADMIN e COMERCIAL veem, em **Comercial → Indicação**, o ranking dos vendedores por total vendido com indicação ("888 - Nome - R$ total - N pedidos"), com filtro de período (30 dias, 90 dias, 12 meses ou todo o período).
+
+- Contam só vendas (`sale_type = 1`) não canceladas; a bonificação não entra.
+- Ao clicar no vendedor, aparecem os últimos 30 pedidos com o código dele, inclusive cancelados, com o vendedor que cada pedido recebeu no WinThor. Se o WinThor recusou o vendedor indicado e o pedido foi para o 3068, isso aparece no pedido.
 
 ## Pedido de bonificação
 

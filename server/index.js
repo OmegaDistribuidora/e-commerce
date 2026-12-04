@@ -24,9 +24,10 @@ const stockMaxAgeMs = Math.max(2, Number(process.env.STOCK_MAX_AGE_MINUTES) || 5
 const customerOrderStatuses = new Set(['analysis', 'released', 'sent', 'delivered', 'cancelled'])
 
 class RequestError extends Error {
-  constructor(message, status = 400) {
+  constructor(message, status = 400, code = undefined) {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 
@@ -238,6 +239,14 @@ const firstAccessLimiter = rateLimit({
   message: { message: 'Muitas tentativas de primeiro acesso. Aguarde alguns minutos e tente novamente.' },
 })
 
+const referralLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Muitas tentativas de código de indicação. Aguarde alguns minutos e tente novamente.' },
+})
+
 const postalCodeLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 60,
@@ -347,6 +356,47 @@ async function televendasScope(principalCode, { refresh = false } = {}) {
   if (televendasScopeCache.size >= 100) televendasScopeCache.delete(televendasScopeCache.keys().next().value)
   televendasScopeCache.set(code, { value, expiresAt: Date.now() + televendasScopeCacheMs })
   return value
+}
+
+// Codigo de indicacao: OMEGA-<codigo do vendedor>. Vale so vendedor desbloqueado (conferido na API Omega).
+const DEFAULT_ORDER_SELLER_CODE = Number(process.env.OMEGA_ORDER_SELLER_CODE) || 3068
+const INVALID_REFERRAL_MESSAGE = 'Código de indicação inválido. Confira o código e digite novamente.'
+
+function parseReferralCode(value) {
+  const match = /^OMEGA-?(\d{1,8})$/.exec(String(value || '').toUpperCase().replace(/\s+/g, ''))
+  const code = match ? Number(match[1]) : null
+  return code && code > 0 ? code : null
+}
+
+function formatPersonName(value) {
+  const lower = new Set(['da', 'de', 'do', 'das', 'dos', 'e'])
+  return String(value || '').trim().toLowerCase().split(/\s+/).filter(Boolean)
+    .map((word, index) => (index > 0 && lower.has(word) ? word : word.charAt(0).toUpperCase() + word.slice(1)))
+    .join(' ')
+}
+
+async function lookupReferralSeller(value) {
+  const code = parseReferralCode(value)
+  if (!code || code === DEFAULT_ORDER_SELLER_CODE) throw new RequestError(INVALID_REFERRAL_MESSAGE, 400, 'INVALID_REFERRAL')
+  const config = omegaApiConfig()
+  if (!config) throw new RequestError('Não foi possível validar o código de indicação agora. Tente novamente em instantes.', 503)
+  let response
+  try {
+    response = await fetch(`${config.url}/v1/winthor/vendedores/${code}`, {
+      headers: { 'X-API-Key': config.key, 'X-Client-Name': 'omega-ecommerce' },
+      signal: AbortSignal.timeout(10_000),
+    })
+  } catch {
+    throw new RequestError('Não foi possível validar o código de indicação agora. Tente novamente em instantes.', 503)
+  }
+  if (response.status === 404) throw new RequestError(INVALID_REFERRAL_MESSAGE, 400, 'INVALID_REFERRAL')
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) throw new RequestError('Não foi possível validar o código de indicação agora. Tente novamente em instantes.', 503)
+  const seller = data.vendedor || {}
+  if (Number(seller.codigo) !== code || seller.ativo !== true || !String(seller.nome || '').trim()) {
+    throw new RequestError(INVALID_REFERRAL_MESSAGE, 400, 'INVALID_REFERRAL')
+  }
+  return { code, rawName: String(seller.nome).trim().slice(0, 120), name: formatPersonName(seller.nome) }
 }
 
 async function fetchWinthorOrderStatuses(orderNumbers) {
@@ -640,7 +690,7 @@ function deliveryForecast(value) {
   return date.toISOString().slice(0, 10)
 }
 
-async function listOrders(whereClause = '', params = []) {
+async function listOrders(whereClause = '', params = [], { limit = null } = {}) {
   const result = await pool.query(
     `SELECT o.id, o.status, o.winthor_order_number, o.winthor_status_code,
             o.winthor_status_label, o.winthor_status_checked_at,
@@ -649,6 +699,7 @@ async function listOrders(whereClause = '', params = []) {
             o.winthor_entered_at, o.payment_plan, o.payment_plan_label, o.charging_code, o.charging_label, o.total, o.notes, o.created_at, o.updated_at,
             o.cancelled_at, o.cancelled_by, o.sale_type, o.parent_order_id, po.winthor_order_number AS parent_winthor_order_number,
             o.winthor_send_status, o.winthor_send_error,
+            o.referral_seller_code, o.referral_seller_name, o.winthor_seller_code, o.winthor_seller_reason,
             c.id AS customer_id, c.legal_name, c.trade_name, c.document, c.email, c.phone,
             su.name AS winthor_entered_by_name,
             oc.code AS coupon_code,oc.description AS coupon_description,oc.discount_amount AS coupon_discount_amount
@@ -658,7 +709,8 @@ async function listOrders(whereClause = '', params = []) {
      LEFT JOIN order_coupons oc ON oc.order_id=o.id
      LEFT JOIN orders po ON po.id=o.parent_order_id
      ${whereClause}
-     ORDER BY o.created_at DESC, o.id DESC`,
+     ORDER BY o.created_at DESC, o.id DESC
+     ${Number.isSafeInteger(limit) && limit > 0 ? `LIMIT ${limit}` : ''}`,
     params,
   )
   await refreshStaleOrderStatuses(result.rows)
@@ -711,6 +763,11 @@ async function listOrders(whereClause = '', params = []) {
     cancelledBy: order.cancelled_by || '',
     sendStatus: order.winthor_send_status || '',
     sendError: order.winthor_send_error || '',
+    referral: order.referral_seller_code == null ? null : {
+      sellerCode: Number(order.referral_seller_code), sellerName: formatPersonName(order.referral_seller_name),
+    },
+    sellerCode: order.winthor_seller_code == null ? null : Number(order.winthor_seller_code),
+    sellerReason: order.winthor_seller_reason || '',
     // A bonificacao acompanha o pedido pago: e cancelada junto com ele, nunca sozinha.
     // Sem NUMPED: so em analise. Com NUMPED: so Bloqueado (B) ou Liberado (L) no WinThor; a posicao
     // e conferida de novo no WinThor na hora do cancelamento.
@@ -3354,6 +3411,21 @@ app.delete('/api/customer/favorites/:productId', async (request, response, next)
   }
 })
 
+// Confere o codigo de indicacao digitado no checkout e devolve o nome do vendedor.
+app.post('/api/customer/referral-code', referralLimiter, async (request, response, next) => {
+  if (!request.customer) return response.status(401).json({ message: 'Entre na sua conta para usar um código de indicação.' })
+  if ((request.customer.registration_status || 'approved') !== 'approved') {
+    return response.status(403).json({ message: 'Seu cadastro está em análise.' })
+  }
+  try {
+    const seller = await lookupReferralSeller(request.body?.code)
+    return response.json({ referral: { code: `OMEGA-${seller.code}`, sellerCode: seller.code, sellerName: seller.name } })
+  } catch (error) {
+    if (error instanceof RequestError) return response.status(error.status).json({ message: error.message, code: error.code })
+    return next(error)
+  }
+})
+
 app.get('/api/customer/commercial-conditions', async (request, response, next) => {
   if (!request.customer) return response.status(401).json({ message: 'Entre na sua conta para consultar as condições comerciais.' })
   try {
@@ -3720,6 +3792,52 @@ app.get('/api/staff/orders', requireCommercialAccess, async (_request, response,
   }
 })
 
+// Indicacoes: vendedores com mais vendas pelo codigo de indicacao (sem cancelados e sem bonificacao).
+function referralPeriodStart(value) {
+  const days = { '30': 30, '90': 90, '365': 365 }[String(value || '')]
+  return days ? new Date(Date.now() - days * 86_400_000) : null
+}
+
+app.get('/api/staff/referrals', requireCommercialAccess, async (request, response, next) => {
+  try {
+    const since = referralPeriodStart(request.query.period)
+    const result = await pool.query(
+      `SELECT o.referral_seller_code AS code, MAX(o.referral_seller_name) AS name,
+              SUM(o.total) AS total, COUNT(*) AS orders, MAX(o.created_at) AS last_order_at
+       FROM orders o
+       WHERE o.referral_seller_code IS NOT NULL AND o.status <> 'cancelled' AND o.sale_type = 1
+         ${since ? 'AND o.created_at >= $1' : ''}
+       GROUP BY o.referral_seller_code
+       ORDER BY SUM(o.total) DESC, COUNT(*) DESC`,
+      since ? [since] : [],
+    )
+    return response.json({
+      sellers: result.rows.map((row) => ({
+        code: Number(row.code), name: formatPersonName(row.name), total: Number(row.total),
+        orders: Number(row.orders), lastOrderAt: row.last_order_at,
+      })),
+    })
+  } catch (error) {
+    return next(error)
+  }
+})
+
+app.get('/api/staff/referrals/:code/orders', requireCommercialAccess, async (request, response, next) => {
+  try {
+    const code = Number(request.params.code)
+    if (!Number.isSafeInteger(code) || code < 1) return response.status(400).json({ message: 'Vendedor inválido.' })
+    const since = referralPeriodStart(request.query.period)
+    const orders = await listOrders(
+      `WHERE o.referral_seller_code = $1 AND o.sale_type = 1 ${since ? 'AND o.created_at >= $2' : ''}`,
+      since ? [code, since] : [code],
+      { limit: 30 },
+    )
+    return response.json({ orders })
+  } catch (error) {
+    return next(error)
+  }
+})
+
 app.get('/api/staff/abandoned-carts', requireTelevendasAccess, async (request, response, next) => {
   try {
     let customerCodes = null
@@ -3838,6 +3956,7 @@ const BONUS_PLAN_CODE = Number(process.env.OMEGA_BONUS_PLAN_CODE) || 8
 async function buildWinthorSendRequest(orderId) {
   const orderResult = await pool.query(
     `SELECT o.id, o.status, o.winthor_order_number, o.payment_plan, o.charging_code, o.stock_branch, o.sale_type,
+            o.referral_seller_code, po.winthor_seller_code AS parent_seller_code,
             po.winthor_order_number AS parent_winthor_order_number,
             c.external_id, cc.invoice_branch, COALESCE(oc.discount_amount, 0) AS coupon_discount
      FROM orders o
@@ -3883,7 +4002,11 @@ async function buildWinthorSendRequest(orderId) {
     return { productId: Number(item.external_id), quantity: Number(item.units), sellPrice: unitPrice.toFixed(6) }
   })
   const stockBranch = String(order.stock_branch || 1)
+  // Vendedor: a bonificacao segue o vendedor que a venda recebeu; a venda usa a indicacao, se houver.
+  // Sem vendedor pedido, a API Omega usa o CODUSUR1 do cliente (ou o vendedor padrao, se ele estiver bloqueado).
+  const preferredSeller = isBonus ? order.parent_seller_code : order.referral_seller_code
   return {
+    ...(preferredSeller == null ? {} : { preferredSeller: Number(preferredSeller) }),
     hubId: `ECOMMERCE-${order.id}`,
     customerId: Number(order.external_id),
     branchId: String([1, 3].includes(Number(order.invoice_branch)) ? order.invoice_branch : stockBranch),
@@ -3940,7 +4063,14 @@ async function sendOrderToWinthor(orderId, staffId) {
     const numped = Number(sent.numped)
     if (!Number.isSafeInteger(numped) || numped < 1) throw new RequestError('O WinThor não devolveu o número do pedido.', 502)
     await linkOrderToWinthor(orderId, numped, staffId)
-    await pool.query("UPDATE orders SET winthor_send_status='sent', winthor_send_error=NULL WHERE id=$1", [orderId])
+    const sellerCode = Number(sent.seller)
+    await pool.query(
+      `UPDATE orders SET winthor_send_status='sent', winthor_send_error=NULL,
+         winthor_seller_code=COALESCE($2, winthor_seller_code), winthor_seller_reason=COALESCE($3, winthor_seller_reason)
+       WHERE id=$1`,
+      [orderId, Number.isSafeInteger(sellerCode) && sellerCode > 0 ? sellerCode : null,
+        typeof sent.sellerReason === 'string' ? sent.sellerReason.slice(0, 40) : null],
+    )
     return numped
   } catch (error) {
     const message = error instanceof RequestError || error instanceof OmegaApiError ? error.message : 'Falha inesperada no envio.'
@@ -4578,6 +4708,16 @@ app.post('/api/orders', async (request, response, next) => {
   }
   const parsed = orderSchema.safeParse(request.body)
   if (!parsed.success) return response.status(400).json({ message: parsed.error.issues[0].message })
+  // Codigo de indicacao conferido de novo no fechamento (fora da transacao: consulta externa).
+  let referral = null
+  if (parsed.data.referralCode) {
+    try {
+      referral = await lookupReferralSeller(parsed.data.referralCode)
+    } catch (error) {
+      if (error instanceof RequestError) return response.status(error.status).json({ message: error.message, code: error.code })
+      return next(error)
+    }
+  }
 
   const client = await pool.connect()
   try {
@@ -4649,10 +4789,11 @@ app.post('/api/orders', async (request, response, next) => {
     const paidLines = lines.filter((line) => !line.isGift && line.lineTotal > 0)
     const bonusLines = lines.filter((line) => line.isGift || line.lineTotal <= 0)
     const orderResult = await client.query(
-      `INSERT INTO orders (customer_id, status, payment_plan, payment_plan_label, stock_branch, total, notes, charging_code, charging_label)
-       VALUES ($1,'analysis',$2,$3,$4,$5,$6,$7,$8) RETURNING id, created_at`,
+      `INSERT INTO orders (customer_id, status, payment_plan, payment_plan_label, stock_branch, total, notes, charging_code, charging_label,
+         referral_seller_code, referral_seller_name)
+       VALUES ($1,'analysis',$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id, created_at`,
       [request.customer.id, parsed.data.paymentPlan, String(selectedPlan.label).slice(0, 160), pricing.stockBranch, total.toFixed(2), parsed.data.notes,
-        charging.code, charging.label],
+        charging.code, charging.label, referral?.code ?? null, referral?.rawName ?? null],
     )
     const order = orderResult.rows[0]
     const insertLines = async (orderId, orderLines) => {

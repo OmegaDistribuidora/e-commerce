@@ -140,6 +140,7 @@ Configure no Railway:
 - `OMEGA_API_KEY` com a chave de leitura da API Ômega
 - `OMEGA_ORDER_API_KEY` com a chave exclusiva de pedidos (igual a `ORDER_API_KEY` no `.env` da API Ômega)
 - `ORDER_STATUS_CACHE_MINUTES=3`
+- `OMEGA_ORDER_SELLER_CODE=3068` (opcional): vendedor padrão, que não vale como código de indicação
 
 Regras completas em [docs/pedidos.md](docs/pedidos.md) e [docs/integracao-winthor.md](docs/integracao-winthor.md).
 

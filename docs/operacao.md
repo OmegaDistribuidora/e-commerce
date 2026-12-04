@@ -6,7 +6,8 @@
 |---|---|
 | Loja no ar e banco respondendo | `GET /api/health` (devolve `status`, tipo de banco e número de produtos ativos) |
 | Pedidos com erro de envio ao WinThor | Gestão → Pedidos: pedidos **Em análise** com o aviso "O envio automático ao WinThor falhou" |
-| Bonificações liberadas com a venda bloqueada | WinThor, rotina 336: vendas do RCA 3068 bloqueadas com bonificação do mesmo cliente logo depois |
+| Bonificações liberadas com a venda bloqueada | WinThor, rotina 336: vendas do e-commerce (`NUMPEDHUBE` começando com `ECOMMERCE-`) bloqueadas com bonificação do mesmo cliente logo depois |
+| Vendas que foram para o 3068 por recusa | Gestão → Pedidos: "Vendedor no WinThor" com "vendedor recusado pelo WinThor"; detalhe em `C:\Repos\api\logs\pedidos-api.jsonl` |
 | Sincronizações rodando | Airflow: DAGs `ecommerce_produtos_precos` e `ecommerce_estoque` verdes a cada minuto |
 | Histórico das cargas completas | Tabela `product_sync_runs` |
 | Envios e cancelamentos no WinThor | `C:\Repos\api\logs\pedidos-api.jsonl` |
@@ -56,7 +57,7 @@ Depois de resolver, digite o pedido no WinThor e informe o NUMPED na gestão. **
 
 ### Pedido do WinThor não aparece para um usuário na rotina 335/336
 
-Permissão do usuário no supervisor ou RCA do e-commerce (3068). Ajuste feito pela TI no WinThor.
+Permissão do usuário no supervisor ou no RCA do pedido (o vendedor do cliente, o indicado ou o 3068). Ajuste feito pela TI no WinThor.
 
 ## Reiniciar a API Ômega
 
