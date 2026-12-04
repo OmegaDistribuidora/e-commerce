@@ -1927,7 +1927,7 @@ const staffTabTitles: Record<Tab, string> = {
   campaigns: "Clube de Ofertas",
   coupons: "Cupons de desconto",
   categories: "Categorias de produtos",
-  photos: "Fotos",
+  photos: "Fotos do catálogo",
   featured: "Produtos em destaque",
   banners: "Banners da loja",
   institutional: "Conteúdo institucional",

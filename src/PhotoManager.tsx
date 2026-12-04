@@ -1,12 +1,12 @@
 import { confirmDialog } from './ConfirmDialog'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Camera, ImageOff, Search, Trash2, Upload } from 'lucide-react'
+import { CircleCheck, CloudUpload, ImagePlus, Info, Pencil, Search, Trash2 } from 'lucide-react'
 import { authenticatedFetch } from './api'
 import { productImageAsWebp } from './photoUpload'
 import type { CatalogSupplier, StaffCatalogProduct } from './types'
 
 type Kind = 'products' | 'suppliers'
-type Item = { id: number; code: number; name: string; image: string | null; supplierId?: number }
+type Item = { id: number; code: number; name: string; image: string | null; supplierId?: number; brand?: string }
 type Entry = { file: File; item?: Item; issue: string; result?: string; failed?: boolean }
 type Props = {
   products: StaffCatalogProduct[]; suppliers: CatalogSupplier[]
@@ -35,6 +35,7 @@ export default function PhotoManager({ products, suppliers, onProductImage, onSu
   const [kind, setKind] = useState<Kind>('products')
   const [search, setSearch] = useState('')
   const [supplier, setSupplier] = useState('')
+  const [photoFilter, setPhotoFilter] = useState<'all' | 'with' | 'without'>('all')
   const [limit, setLimit] = useState(100)
   const [entries, setEntries] = useState<Entry[]>([])
   const [onlyMissing, setOnlyMissing] = useState(true)
@@ -42,7 +43,7 @@ export default function PhotoManager({ products, suppliers, onProductImage, onSu
   const [message, setMessage] = useState('')
   const stop = useRef(false)
   useEffect(() => () => { stop.current = true }, [])
-  useEffect(() => { setLimit(100) }, [search, supplier, kind])
+  useEffect(() => { setLimit(100) }, [search, supplier, kind, photoFilter])
   useEffect(() => {
     if (!busy) return
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
@@ -50,10 +51,14 @@ export default function PhotoManager({ products, suppliers, onProductImage, onSu
     return () => window.removeEventListener('beforeunload', warn)
   }, [busy])
   const items: Item[] = useMemo(() => kind === 'products'
-    ? products.map(p => ({ id: p.id, code: p.code, name: p.name, image: p.image, supplierId: p.supplierId }))
+    ? products.map(p => ({ id: p.id, code: p.code, name: p.name, image: p.image, supplierId: p.supplierId, brand: p.brand }))
     : suppliers.map(s => ({ id: s.id, code: s.id, name: s.name, image: s.logo || null })), [kind, products, suppliers])
   const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const withPhoto = items.filter(item => Boolean(item.image)).length
+  const withoutPhoto = items.length - withPhoto
+  const photoPercent = items.length ? Math.round(withPhoto / items.length * 1000) / 10 : 0
   const visible = items.filter(item => (!supplier || String(item.supplierId) === supplier)
+    && (photoFilter === 'all' || (photoFilter === 'with' ? Boolean(item.image) : !item.image))
     && normalize(`${item.code} ${item.name}`).includes(normalize(search.trim())))
   const update = (id: number, image: string | null) => (kind === 'products' ? onProductImage : onSupplierImage)(id, image)
 
@@ -125,34 +130,74 @@ export default function PhotoManager({ products, suppliers, onProductImage, onSu
 
   const pending = entries.filter(e => !e.issue && (!e.result || e.failed)).length
   const completed = entries.filter(e => e.result && !e.failed).length
+  const percentLabel = photoPercent.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+  const isProducts = kind === 'products'
+  const switchKind = (next: Kind) => { setKind(next); setEntries([]); setSearch(''); setSupplier(''); setPhotoFilter('all'); setMessage('') }
+  const fileInput = (item: Item) => <input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e => { void uploadOne(item, e.target.files?.[0]); e.currentTarget.value = '' }} />
+  const filters: { key: typeof photoFilter; label: string; count: number }[] = [
+    { key: 'all', label: 'Todos', count: items.length },
+    { key: 'with', label: isProducts ? 'Com foto' : 'Com logo', count: withPhoto },
+    { key: 'without', label: isProducts ? 'Sem foto' : 'Sem logo', count: withoutPhoto },
+  ]
   return <section className="product-photo-manager">
-    <div className="photo-tabs" role="group" aria-label="Tipo de imagem">
-      <button className={kind === 'products' ? 'active' : ''} disabled={busy} onClick={() => { setKind('products'); setEntries([]); setSearch(''); setSupplier(''); setMessage('') }}>Produtos</button>
-      <button className={kind === 'suppliers' ? 'active' : ''} disabled={busy} onClick={() => { setKind('suppliers'); setEntries([]); setSearch(''); setSupplier(''); setMessage('') }}>Fornecedores</button>
-    </div>
-    <div className="staff-section-heading"><div><h2>{kind === 'products' ? 'Fotos dos produtos' : 'Logos dos fornecedores'}</h2><span>PNG, JPG e WEBP. As imagens são otimizadas em WEBP, sem cortes.</span></div><strong>{items.filter(i => i.image).length} de {items.length} com imagem</strong></div>
-    <div className="photo-batch">
-      <h3>Importar imagens em lote</h3>
-      <p>Use o código {kind === 'products' ? 'do produto' : 'do fornecedor'}: <b>16449.webp</b>, <b>16449_A.png</b> ou <b>nome-16449.webp</b>. Até 500 arquivos por lote e 20 MB por arquivo.</p>
-      <div className="photo-batch-controls">
-        <label className="secondary-button"><Upload /> Selecionar imagens<input type="file" multiple accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e => { preview(e.target.files); e.currentTarget.value = '' }} /></label>
-        <label>Tratamento das fotos existentes<select disabled={busy || completed > 0} value={onlyMissing ? 'missing' : 'replace'} onChange={e => setOnlyMissing(e.target.value === 'missing')}><option value="missing">Preencher somente as ausentes</option><option value="replace">Substituir as imagens existentes</option></select></label>
+    <div className="photo-topbar">
+      <div className="photo-tabs" role="tablist" aria-label="Tipo de imagem">
+        <button type="button" role="tab" className={isProducts ? 'active' : ''} aria-selected={isProducts} disabled={busy} onClick={() => switchKind('products')}>Produtos</button>
+        <button type="button" role="tab" className={!isProducts ? 'active' : ''} aria-selected={!isProducts} disabled={busy} onClick={() => switchKind('suppliers')}>Fornecedores</button>
       </div>
-      {entries.length > 0 && <>
-        <p>{entries.length} arquivos · {entries.filter(e => e.issue).length} com impedimento · {completed} concluídos · {entries.filter(e => e.failed).length} falhas</p>
-        <div className="photo-batch-preview"><table><thead><tr><th>Arquivo</th><th>Cadastro identificado</th><th>Resultado / previsão</th></tr></thead><tbody>{entries.map((e, i) => <tr key={i}><td>{e.file.name}</td><td>{e.item ? `${e.item.code} · ${e.item.name}` : '—'}</td><td className={e.issue || e.failed ? 'photo-batch-error' : ''}>{e.issue || e.result || (onlyMissing && e.item?.image ? 'Já possui imagem: será preservada' : 'Pronto para enviar')}</td></tr>)}</tbody></table></div>
-        <progress aria-label="Progresso da importação" value={entries.filter(e => e.result || e.issue).length} max={entries.length} />
-        <div className="photo-batch-controls"><button className="primary-button" disabled={busy || !pending} onClick={() => void importBatch()}>{busy ? 'Enviando…' : 'Importar / continuar lote'}</button>{busy && <button className="secondary-button" onClick={() => { stop.current = true }}>Parar após o arquivo atual</button>}<button className="secondary-button" disabled={busy} onClick={() => setEntries([])}>Limpar lote</button></div>
-      </>}
-      {message && <p role="status" aria-live="polite">{message}</p>}
+      <div className="photo-coverage" aria-label={isProducts ? 'Produtos da loja com foto' : 'Fornecedores com logo'}>
+        <div><span><b>{withPhoto.toLocaleString('pt-BR')}</b> de {items.length.toLocaleString('pt-BR')} {isProducts ? 'produtos com foto' : 'fornecedores com logo'}</span><strong>{percentLabel}%</strong></div>
+        <progress value={withPhoto} max={items.length || 1} aria-label={`${percentLabel}% com imagem`} />
+      </div>
     </div>
-    <div className="photo-manager-filters"><label><Search /><input aria-label="Buscar imagens" value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por código ou nome" /></label>{kind === 'products' && <select aria-label="Fornecedor" value={supplier} onChange={e => setSupplier(e.target.value)}><option value="">Todos os fornecedores</option>{suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>}</div>
-    <div className="photo-results-summary">{visible.length} encontrados</div>
-    <div className="product-photo-grid">{visible.slice(0, limit).map(item => <article key={item.id}>
-      <div className="product-photo-preview">{item.image ? <img loading="lazy" src={item.image} alt={item.name} /> : <span><ImageOff /><b>Sem imagem</b></span>}</div>
-      <div className="product-photo-info"><small>CÓD. {item.code}</small><strong>{item.name}</strong></div>
-      <div className="product-photo-actions"><label className="secondary-button"><Camera />{item.image ? 'Substituir' : 'Adicionar'}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e => { void uploadOne(item, e.target.files?.[0]); e.currentTarget.value = '' }} /></label>{item.image && <button className="photo-delete" disabled={busy} onClick={() => void remove(item)}><Trash2 /> Excluir</button>}</div>
-    </article>)}</div>
-    {visible.length > limit && <button className="secondary-button" onClick={() => setLimit(n => n + 100)}>Mostrar mais</button>}
+    <div className="photo-workspace">
+      <div className="photo-panel photo-catalog-panel">
+        <div className="photo-manager-filters">
+          <label><Search aria-hidden="true" /><input aria-label="Buscar imagens" value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por código ou nome" /></label>
+          {isProducts && <select aria-label="Fornecedor" value={supplier} onChange={e => setSupplier(e.target.value)}><option value="">Todos os fornecedores</option>{suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>}
+        </div>
+        <div className="photo-status-filters" role="group" aria-label="Filtrar por imagem">
+          {filters.map(f => <button key={f.key} type="button" className={`${photoFilter === f.key ? 'active' : ''} ${f.key}`} aria-pressed={photoFilter === f.key} onClick={() => setPhotoFilter(f.key)}>{f.label} <span>{f.count.toLocaleString('pt-BR')}</span></button>)}
+        </div>
+        <div className="photo-results-summary">{visible.length.toLocaleString('pt-BR')} {visible.length === 1 ? 'encontrado' : 'encontrados'}</div>
+        {visible.length ? <div className="product-photo-grid">{visible.slice(0, limit).map(item => <article key={item.id} className={item.image ? '' : 'missing'}>
+          {item.image
+            ? <div className="product-photo-preview"><img loading="lazy" src={item.image} alt={item.name} /></div>
+            : <label className="product-photo-preview photo-add-card"><ImagePlus aria-hidden="true" /><b>{isProducts ? 'Adicionar foto' : 'Adicionar logo'}</b>{fileInput(item)}</label>}
+          <div className="product-photo-info">
+            <strong title={item.name}>{item.name}</strong>
+            <small>{isProducts ? `${item.brand || 'Sem marca'} · ${item.code}` : `Fornecedor · ${item.code}`}</small>
+          </div>
+          {item.image && <div className="product-photo-actions">
+            <label className="photo-icon-button" title="Trocar imagem" aria-label={`Trocar imagem de ${item.name}`}><Pencil aria-hidden="true" />{fileInput(item)}</label>
+            <button type="button" className="photo-icon-button photo-delete" title="Excluir imagem" aria-label={`Excluir imagem de ${item.name}`} disabled={busy} onClick={() => void remove(item)}><Trash2 aria-hidden="true" /></button>
+          </div>}
+        </article>)}</div> : <div className="photo-empty-state">Nenhum item encontrado com esses filtros.</div>}
+        {visible.length > limit && <button type="button" className="secondary-button photo-more" onClick={() => setLimit(n => n + 100)}>Mostrar mais</button>}
+      </div>
+      <aside className="photo-panel photo-batch">
+        <h3>Importar {isProducts ? 'fotos' : 'logos'} em lote</h3>
+        <div className="photo-upload-dropzone" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (!busy) preview(e.dataTransfer.files) }}>
+          <CloudUpload aria-hidden="true" />
+          <strong>Arraste as imagens aqui</strong>
+          <span>ou</span>
+          <label className="primary-button">Selecionar imagens<input type="file" multiple accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e => { preview(e.target.files); e.currentTarget.value = '' }} /></label>
+          <small>PNG, JPG ou WEBP<br />Até 500 arquivos por lote · 20 MB por arquivo</small>
+        </div>
+        <label className="photo-existing-label">{isProducts ? 'Fotos existentes' : 'Logos existentes'}<select disabled={busy || completed > 0} value={onlyMissing ? 'missing' : 'replace'} onChange={e => setOnlyMissing(e.target.value === 'missing')}><option value="missing">Preencher somente as ausentes</option><option value="replace">Substituir as imagens existentes</option></select></label>
+        <div className="photo-upload-tip">
+          <Info aria-hidden="true" />
+          <div><strong>Use o código {isProducts ? 'do produto' : 'do fornecedor'} no nome do arquivo.</strong><span>Exemplos:</span><p><code>16449.webp</code><code>16449_A.png</code><code>nome-16449.webp</code></p></div>
+        </div>
+        <p className="photo-upload-note"><CircleCheck aria-hidden="true" /> Conversão para WEBP sem cortes.</p>
+        {entries.length > 0 && <div className="photo-batch-result">
+          <p>{entries.length} arquivos · {entries.filter(e => e.issue).length} com impedimento · {completed} concluídos · {entries.filter(e => e.failed).length} falhas</p>
+          <div className="photo-batch-preview"><table><thead><tr><th>Arquivo</th><th>Cadastro</th><th>Resultado</th></tr></thead><tbody>{entries.map((e, i) => <tr key={i}><td>{e.file.name}</td><td>{e.item ? `${e.item.code} · ${e.item.name}` : '—'}</td><td className={e.issue || e.failed ? 'photo-batch-error' : ''}>{e.issue || e.result || (onlyMissing && e.item?.image ? 'Já possui imagem: será preservada' : 'Pronto para enviar')}</td></tr>)}</tbody></table></div>
+          <progress aria-label="Progresso da importação" value={entries.filter(e => e.result || e.issue).length} max={entries.length} />
+          <div className="photo-batch-controls"><button type="button" className="primary-button" disabled={busy || !pending} onClick={() => void importBatch()}>{busy ? 'Enviando…' : 'Importar / continuar lote'}</button>{busy && <button type="button" className="secondary-button" onClick={() => { stop.current = true }}>Parar após o arquivo atual</button>}<button type="button" className="secondary-button" disabled={busy} onClick={() => setEntries([])}>Limpar lote</button></div>
+        </div>}
+        {message && <p className="photo-batch-message" role="status" aria-live="polite">{message}</p>}
+      </aside>
+    </div>
   </section>
 }

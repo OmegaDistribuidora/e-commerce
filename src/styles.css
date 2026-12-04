@@ -651,6 +651,83 @@ img { display: block; max-width: 100%; }
 .product-photo-preview img { max-height: 148px; }
 @media (max-width: 600px) { .photo-batch { padding: 14px; } .product-photo-preview img { max-height: 130px; } }
 .product-photo-actions button:disabled, .product-photo-actions label:has(input:disabled) { opacity: .55; cursor: wait; }
+/* Gestão: fotos do catálogo */
+.product-photo-manager { display: grid; gap: 18px; }
+.photo-topbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; border-bottom: 1px solid #dce5f0; }
+.product-photo-manager .photo-tabs { margin: 0; gap: 4px; }
+.product-photo-manager .photo-tabs button { margin-bottom: -1px; padding: 12px 18px; border: 0; border-bottom: 3px solid transparent; border-radius: 0; color: #60738e; background: transparent; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.product-photo-manager .photo-tabs button.active { border-color: #075dbb; color: #075dbb; background: transparent; }
+.product-photo-manager .photo-tabs button:disabled { cursor: wait; }
+.photo-coverage { width: min(360px, 100%); padding-bottom: 14px; }
+.photo-coverage > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; color: #52677e; font-size: 13px; }
+.photo-coverage b { color: var(--navy); }
+.photo-coverage strong { color: #075dbb; font-size: 18px; letter-spacing: -.01em; }
+.photo-coverage progress { display: block; width: 100%; height: 8px; border: 0; border-radius: 20px; overflow: hidden; background: #e3ebf5; accent-color: #075dbb; appearance: none; }
+.photo-coverage progress::-webkit-progress-bar { border-radius: 20px; background: #e3ebf5; }
+.photo-coverage progress::-webkit-progress-value { border-radius: 20px; background: #075dbb; }
+.photo-coverage progress::-moz-progress-bar { border-radius: 20px; background: #075dbb; }
+.photo-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 360px); gap: 20px; align-items: start; }
+.product-photo-manager .photo-panel { padding: 20px; border: 1px solid #e3e9f2; border-radius: 16px; background: #fff; box-shadow: 0 1px 2px rgba(16,35,63,.04), 0 10px 30px rgba(16,35,63,.04); }
+.product-photo-manager .photo-manager-filters { padding: 0; border: 0; grid-template-columns: minmax(0, 1fr) minmax(180px, .5fr); }
+.product-photo-manager .photo-manager-filters select { min-height: 43px; }
+.photo-status-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.photo-status-filters button { min-height: 34px; padding: 0 12px; border: 1px solid #dce5f0; border-radius: 999px; color: #42566f; background: #fff; font: inherit; font-size: 13px; font-weight: 650; display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+.photo-status-filters button span { padding: 2px 8px; border-radius: 999px; color: #42566f; background: #eef3f9; font-size: 11.5px; font-weight: 750; }
+.photo-status-filters button.without span { color: #c2410c; background: #fff1e6; }
+.photo-status-filters button.active { border-color: #075dbb; color: #fff; background: #075dbb; }
+.photo-status-filters button.active span { color: #075dbb; background: #fff; }
+.photo-status-filters button:focus-visible { outline: 2px solid #075dbb; outline-offset: 2px; }
+.product-photo-manager .photo-results-summary { min-height: 0; margin: 14px 0 10px; padding: 0; font-size: 12px; }
+.product-photo-manager .product-photo-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; }
+.product-photo-manager .product-photo-grid article { position: relative; padding: 10px; border-color: #e3e9f2; border-radius: 12px; grid-template-rows: 150px auto; gap: 10px; transition: border-color .15s, box-shadow .15s; }
+.product-photo-manager .product-photo-grid article:hover { border-color: #c8d6e8; box-shadow: 0 6px 18px rgba(16,35,63,.07); }
+.product-photo-manager .product-photo-preview { border-radius: 9px; background: #f7f9fc; }
+.product-photo-manager .product-photo-preview img { width: 92%; height: 92%; max-height: 140px; }
+.photo-add-card { margin: 0; border: 1.5px dashed #f0a46b; color: #c2410c; background: #fff8f2 !important; display: grid; place-content: center; justify-items: center; gap: 8px; cursor: pointer; transition: background .15s, border-color .15s; }
+.photo-add-card:hover { border-color: #ea7a2e; background: #fff0e3 !important; }
+.photo-add-card svg { width: 30px; height: 30px; stroke-width: 1.6; }
+.photo-add-card b { font-size: 12.5px; }
+.photo-add-card input { display: none; }
+.photo-add-card:has(input:disabled) { opacity: .55; cursor: wait; }
+.product-photo-manager .product-photo-info { gap: 4px; padding: 0 2px; }
+.product-photo-manager .product-photo-info strong { display: -webkit-box; overflow: hidden; color: var(--navy); font-size: 13px; line-height: 1.35; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.product-photo-manager .product-photo-info small { color: #6d7f94; font-size: 11.5px; font-weight: 600; }
+.product-photo-manager .product-photo-actions { position: absolute; top: 16px; right: 16px; display: flex; gap: 6px; }
+.photo-icon-button { width: 32px; min-height: 32px !important; height: 32px; padding: 0 !important; border: 1px solid #dce5f0 !important; border-radius: 8px !important; color: #075dbb; background: rgba(255,255,255,.95) !important; box-shadow: 0 2px 6px rgba(16,35,63,.1); }
+.photo-icon-button:hover { border-color: #075dbb !important; }
+.photo-icon-button.photo-delete { color: #b12d2d; }
+.photo-icon-button.photo-delete:hover { border-color: #e7a3a3 !important; background: #fff0f0 !important; }
+.photo-icon-button svg { width: 15px !important; height: 15px; }
+.photo-empty-state { padding: 40px 16px; border: 1px dashed #dce5f0; border-radius: 12px; color: #60738e; text-align: center; font-size: 13px; }
+.photo-more { display: block; margin: 16px auto 0; }
+.product-photo-manager .photo-batch { position: sticky; top: 20px; margin: 0; display: grid; gap: 16px; }
+.product-photo-manager .photo-batch h3 { margin: 0; color: var(--navy); font-size: 16px; }
+.photo-upload-dropzone { padding: 24px 16px; border: 1.5px dashed #b8cbe2; border-radius: 12px; background: #f7faff; display: grid; justify-items: center; gap: 8px; text-align: center; }
+.photo-upload-dropzone > svg { width: 38px; height: 38px; color: #075dbb; stroke-width: 1.5; }
+.photo-upload-dropzone strong { color: var(--navy); font-size: 14px; }
+.photo-upload-dropzone > span { color: #8193a8; font-size: 12px; }
+.photo-upload-dropzone .primary-button { margin: 2px 0 6px; min-height: 40px; padding: 0 18px; border: 0; border-radius: 9px; color: #fff; background: #075dbb; display: inline-flex; align-items: center; cursor: pointer; }
+.photo-upload-dropzone .primary-button:has(input:disabled) { opacity: .6; cursor: wait; }
+.photo-upload-dropzone input { display: none; }
+.photo-upload-dropzone small { color: #6d7f94; font-size: 11.5px; line-height: 1.55; }
+.photo-existing-label { display: grid; gap: 6px; color: #33465f; font-size: 12.5px; font-weight: 700; }
+.photo-existing-label select { min-height: 42px; padding: 0 11px; border: 1px solid #d2dce8; border-radius: 8px; color: #344b65; background: #fff; font: inherit; font-weight: 500; }
+.photo-upload-tip { padding: 12px 14px; border-radius: 10px; background: #eef5ff; display: flex; gap: 10px; color: #33465f; font-size: 12.5px; }
+.photo-upload-tip > svg { flex: none; width: 18px; height: 18px; margin-top: 1px; color: #075dbb; }
+.photo-upload-tip strong { display: block; margin-bottom: 4px; color: var(--navy); }
+.photo-upload-tip p { margin: 6px 0 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.photo-upload-tip code { padding: 3px 8px; border: 1px solid #cfe0f5; border-radius: 6px; color: #0b3d78; background: #fff; font-size: 11.5px; }
+.photo-upload-note { margin: 0; display: flex; align-items: center; gap: 7px; color: #2f7a4b; font-size: 12.5px; font-weight: 650; }
+.photo-upload-note svg { width: 17px; height: 17px; }
+.photo-batch-result p, .photo-batch-message { margin: 0; color: #52677e; font-size: 12.5px; line-height: 1.5; }
+.product-photo-manager .photo-batch-preview { max-height: 300px; margin: 10px 0; }
+.product-photo-manager .photo-batch-preview table { font-size: 12px; }
+.product-photo-manager .photo-batch-preview th, .product-photo-manager .photo-batch-preview td { min-width: 0; padding: 8px; }
+.product-photo-manager .photo-batch-controls { gap: 8px; }
+.product-photo-manager .photo-batch-controls button { margin: 0; min-height: 38px; padding: 0 12px; font-size: 12.5px; }
+@media (max-width: 1100px) { .photo-workspace { grid-template-columns: 1fr; } .product-photo-manager .photo-batch { position: static; } }
+@media (max-width: 760px) { .photo-topbar { flex-direction: column; align-items: stretch; gap: 10px; } .photo-coverage { width: 100%; order: -1; padding-bottom: 4px; } .product-photo-manager .product-photo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .product-photo-manager .photo-manager-filters { grid-template-columns: 1fr; } .product-photo-manager .photo-panel { padding: 14px; } }
+@media (max-width: 420px) { .product-photo-manager .product-photo-grid { grid-template-columns: 1fr; } }
 .banner-manager-heading { align-items: center; }
 .banner-manager-heading > div { display: grid; gap: 5px; }
 .banner-manager-heading > button { min-height: 40px; padding: 0 15px; margin: 0; }
@@ -1722,7 +1799,6 @@ img { display: block; max-width: 100%; }
 .staff-panel,
 .staff-main > .coupon-manager,
 .staff-main > .campaign-manager,
-.staff-main > .product-photo-manager,
 .staff-main > .featured-manager,
 .staff-main > .institutional-editor,
 .users-admin .staff-form, .staff-settings .staff-form { padding: 22px 24px; border: 1px solid #e3e9f2; border-radius: 16px; background: #fff; box-shadow: 0 1px 2px rgba(16,35,63,.04), 0 10px 30px rgba(16,35,63,.04); }
@@ -1861,7 +1937,7 @@ img { display: block; max-width: 100%; }
   .users-admin { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
-  .staff-panel, .staff-main > .coupon-manager, .staff-main > .campaign-manager, .staff-main > .product-photo-manager, .staff-main > .featured-manager, .staff-main > .institutional-editor, .users-admin .staff-form, .staff-settings .staff-form { padding: 18px 16px; border-radius: 14px; }
+  .staff-panel, .staff-main > .coupon-manager, .staff-main > .campaign-manager, .staff-main > .featured-manager, .staff-main > .institutional-editor, .users-admin .staff-form, .staff-settings .staff-form { padding: 18px 16px; border-radius: 14px; }
   .staff-table, .abandoned-head, .abandoned-card { margin-left: -16px; margin-right: -16px; }
   .staff-table-head, .staff-order > summary, .abandoned-summary, .abandoned-head { padding-left: 16px; padding-right: 16px; }
   .abandoned-head { display: none; }
