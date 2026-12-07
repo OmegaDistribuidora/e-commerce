@@ -77,7 +77,6 @@ Segredos ficam só no painel do Railway; nunca no repositório nem em variáveis
 |---|---|---|
 | `DATABASE_URL` | Sim | Referência ao PostgreSQL do Railway (`${{Postgres.DATABASE_URL}}`). Sem ela o servidor sobe com banco em memória (só para desenvolvimento) |
 | `PORT` | Injetada | Porta HTTP; o Railway define sozinho |
-| `PUBLIC_URL` | Sim | Endereço público usado nos links dos e-mails |
 | `SUPABASE_URL`, `SUPABASE_JWT_AUDIENCE`, `SUPABASE_SERVICE_ROLE_KEY` | Sim | Validação de login e administração de usuários no Supabase |
 | `SUPABASE_PUBLISHABLE_KEY` | Sim | Usada pelo backend para disparar e-mails de primeiro acesso |
 | `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` | Sim | Únicas chaves expostas ao navegador |
