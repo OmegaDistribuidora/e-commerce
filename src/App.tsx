@@ -49,6 +49,7 @@ import {
   unitMoney,
 } from "./data";
 import { formatCatalogName } from "./catalog";
+import { normalizeSearch, productSearchScore } from "./catalogSearch";
 import { supabase } from "./supabase";
 import type {
   Banner,
@@ -75,10 +76,6 @@ function queryCodes(value: string | null) {
         .filter((code) => Number.isSafeInteger(code) && code > 0),
     ),
   ];
-}
-
-function normalizeSearch(value: string) {
-  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
 }
 
 function App() {
@@ -467,8 +464,8 @@ function StorePage({
   const filteredProducts = useMemo(() => {
     if (activeBannerId > 0 && bannerOnlyRoute &&
       (!bannerRouteReady || bannerRouteMissing || (campaignCode > 0 && loadedCampaignCode !== campaignCode))) return [];
-    const normalized = normalizeSearch(query.trim());
-    return products.filter((product) => {
+    const terms = normalizeSearch(query).split(' ').filter(Boolean);
+    const matches = products.flatMap((product) => {
       const matchesSupplier =
         !supplierFilter || String(product.supplierId) === supplierFilter;
       const matchesDestinationSupplier =
@@ -484,20 +481,19 @@ function StorePage({
       const matchesDestinationProduct =
         !destinationProductCodes.length ||
         destinationProductCodes.includes(product.code);
-      const matchesQuery =
-        !normalized ||
-        normalizeSearch(`${product.name} ${product.brand} ${product.category} ${product.code}`)
-          .includes(normalized);
-      return (
+      if (!(
         matchesSupplier &&
         matchesDestinationSupplier &&
         matchesDepartment &&
         matchesSection &&
         matchesDestinationSection &&
-        matchesDestinationProduct &&
-        matchesQuery
-      );
+        matchesDestinationProduct
+      )) return [];
+      const score = terms.length ? productSearchScore(product, terms) : 0;
+      return score === null ? [] : [{ product, score }];
     });
+    if (terms.length) matches.sort((a, b) => b.score - a.score);
+    return matches.map(({ product }) => product);
   }, [
     bannerOnlyRoute,
     bannerRouteReady,
@@ -616,7 +612,7 @@ function StorePage({
       remaining.length > 0 && pageIndex < visiblePages;
       pageIndex += 1
     ) {
-      const pageBanners = isBannerDestination
+      const pageBanners = isBannerDestination || query.trim()
         ? []
         : catalogBanners.slice(
             pageIndex * bannersPerPage,
@@ -671,7 +667,7 @@ function StorePage({
       }
     }
     return rows;
-  }, [catalogBanners, filteredProducts, isBannerDestination, visibleCount]);
+  }, [catalogBanners, filteredProducts, isBannerDestination, query, visibleCount]);
   const displayedCatalogProductCount = catalogRows.reduce(
     (total, row) => total + row.products.length,
     0,
