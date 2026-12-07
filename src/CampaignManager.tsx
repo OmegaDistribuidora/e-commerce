@@ -1,4 +1,4 @@
-import { confirmDialog } from './ConfirmDialog'
+import { confirmDialog, messageDialog } from './ConfirmDialog'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, BadgePercent, Check, LoaderCircle, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import { authenticatedFetch } from './api'
@@ -19,6 +19,7 @@ function brasiliaDate(offset = 0) {
   const date = new Date(Date.now() + offset * 86400000)
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date)
 }
+const isCampaignCurrent = (campaign: DiscountCampaign, today: string) => campaign.active && (!campaign.startsOn || String(campaign.startsOn).slice(0, 10) <= today) && (!campaign.endsOn || String(campaign.endsOn).slice(0, 10) >= today)
 function emptyCampaign(): DiscountCampaign {
   return {
     id: 0, code: 0, name: '', description: '', startsOn: brasiliaDate(), endsOn: brasiliaDate(30),
@@ -43,6 +44,12 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'active' | 'inactive'>('active')
+  const [today, setToday] = useState(brasiliaDate())
+  useEffect(() => { const timer = window.setInterval(() => setToday(brasiliaDate()), 60000); return () => window.clearInterval(timer) }, [])
+  useEffect(() => { if (notice) void messageDialog(notice).then(() => setNotice('')) }, [notice])
+  const activeCount = campaigns.filter((campaign) => isCampaignCurrent(campaign, today)).length
+  const filteredCampaigns = campaigns.filter((campaign) => isCampaignCurrent(campaign, today) === (statusFilter === 'active'))
   const optionsRef = useRef<HTMLDivElement>(null)
 
   const stages = useMemo<Stage[]>(() => {
@@ -196,9 +203,8 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
 
   return <section className="campaign-manager">
     <div className="staff-section-heading"><div><h2>Clube de Ofertas</h2><span>Crie condições para produtos, seções ou fornecedores e defina o público participante.</span></div><button className="primary-button" onClick={() => open(emptyCampaign())}><Plus /> Nova campanha</button></div>
-    {notice && <div className="staff-alert success">{notice}</div>}
-    <div className="campaign-manager-grid">{campaigns.map((campaign) => <article key={campaign.code} className={!campaign.active ? 'inactive' : ''}><BadgePercent /><div><strong>{campaign.name || campaign.description}</strong><span>{campaign.description}</span><small>{labelForRule(campaign)} · {campaign.products.length} produtos · {campaign.active ? 'Ativa' : 'Inativa'}</small></div><button className="icon-btn" onClick={() => open(campaign)} aria-label={`Editar ${campaign.name}`}><Pencil /></button></article>)}</div>
-    {!campaigns.length && <div className="staff-empty">Nenhuma campanha cadastrada.</div>}
+    <div className="photo-status-filters" role="group" aria-label="Filtrar campanhas por situação"><button type="button" className={statusFilter === 'active' ? 'active' : ''} aria-pressed={statusFilter === 'active'} onClick={() => setStatusFilter('active')}>Ativos <span>{activeCount}</span></button><button type="button" className={statusFilter === 'inactive' ? 'active' : ''} aria-pressed={statusFilter === 'inactive'} onClick={() => setStatusFilter('inactive')}>Inativos <span>{campaigns.length - activeCount}</span></button></div>
+    {filteredCampaigns.length ? <div className="campaign-manager-grid">{filteredCampaigns.map((campaign) => <article key={campaign.code} className={!isCampaignCurrent(campaign, today) ? 'inactive' : ''}><BadgePercent /><div><strong>{campaign.name || campaign.description}</strong><span>{campaign.description}</span><small>{labelForRule(campaign)} · {campaign.products.length} produtos · {isCampaignCurrent(campaign, today) ? 'Ativa' : 'Inativa'}</small></div><button className="icon-btn" onClick={() => open(campaign)} aria-label={`Editar ${campaign.name}`}><Pencil /></button></article>)}</div> : <div className="staff-empty">Nenhuma campanha {statusFilter === 'active' ? 'ativa' : 'inativa'}.</div>}
     {editing && <div className="banner-modal-backdrop" onMouseDown={() => setEditing(null)}><div className="banner-modal campaign-modal" role="dialog" aria-modal="true" aria-label="Editar campanha" onMouseDown={(event) => event.stopPropagation()}>
       <header className="banner-modal-header"><div><span className="eyebrow">GESTÃO DE CAMPANHAS</span><h2>{editing.id ? 'Editar campanha' : 'Nova campanha'}</h2><small>Etapa {stageIndex + 1} de {stages.length}</small></div><button className="icon-btn" onClick={() => setEditing(null)} aria-label="Fechar"><X /></button></header>
       <div className="campaign-form">

@@ -1,4 +1,4 @@
-import { confirmDialog } from './ConfirmDialog'
+import { confirmDialog, messageDialog } from './ConfirmDialog'
 import { useEffect, useMemo, useState } from 'react'
 import { BadgePercent, LoaderCircle, Pencil, Plus, Save, Search, Trash2, X } from 'lucide-react'
 import { authenticatedFetch } from './api'
@@ -10,6 +10,7 @@ const emptyCoupon = (): Coupon => ({ id: 0, code: '', description: '', discountT
 const localValue = (value: string | null) => value ? new Date(value).toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }).replace(' ', 'T').slice(0, 16) : ''
 const isoValue = (value: string) => value ? new Date(`${value}:00-03:00`).toISOString() : null
 const decimalDisplay = (value: number) => value ? value.toFixed(2).replace('.', ',') : ''
+const isCouponCurrent = (coupon: Coupon, now: number) => coupon.active && (!coupon.startsAt || Date.parse(coupon.startsAt) <= now) && (!coupon.endsAt || Date.parse(coupon.endsAt) > now)
 
 export default function CouponManager({ products, suppliers, departments }: Props) {
   const [coupons, setCoupons] = useState<Coupon[]>([])
@@ -18,6 +19,12 @@ export default function CouponManager({ products, suppliers, departments }: Prop
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'active' | 'inactive'>('active')
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 60000); return () => window.clearInterval(timer) }, [])
+  useEffect(() => { if (notice) void messageDialog(notice).then(() => setNotice('')) }, [notice])
+  const activeCount = coupons.filter((coupon) => isCouponCurrent(coupon, now)).length
+  const filteredCoupons = coupons.filter((coupon) => isCouponCurrent(coupon, now) === (statusFilter === 'active'))
 
   async function load() {
     setLoading(true)
@@ -77,6 +84,7 @@ export default function CouponManager({ products, suppliers, departments }: Prop
     finally { setLoading(false) }
   }
   async function remove(coupon: Coupon) {
+    if (!coupon.active) return
     if (!(await confirmDialog({ title: 'Desativar cupom?', message: `O cupom ${coupon.code} deixará de ser aceito nos próximos pedidos.`, confirmLabel: 'Desativar cupom', tone: 'warning' }))) return
     setLoading(true); setError('')
     try {
@@ -89,8 +97,9 @@ export default function CouponManager({ products, suppliers, departments }: Prop
 
   return <section className="coupon-manager">
     <div className="staff-section-heading"><div><h2>Cupons de desconto</h2><span>Crie descontos seguros para o pedido inteiro ou para produtos, fornecedores e seções selecionados.</span></div><button className="primary-button" onClick={() => { setEditing(emptyCoupon()); setSearch(''); setError(''); setNotice('') }}><Plus /> Novo cupom</button></div>
-    {error && <div className="staff-alert error">{error}</div>}{notice && <div className="staff-alert success">{notice}</div>}
-    {loading && !coupons.length ? <div className="staff-empty"><LoaderCircle className="spin" /> Carregando cupons...</div> : <div className="coupon-grid">{coupons.map((coupon) => <article key={coupon.id} className={!coupon.active ? 'inactive' : ''}><BadgePercent /><div><strong>{coupon.code}</strong><span>{coupon.description}</span><small>{coupon.discountType === 'percent' ? `${decimalDisplay(coupon.discountValue)}%` : `R$ ${decimalDisplay(coupon.discountValue)}`} · {coupon.scopeType === 'order' ? 'pedido inteiro' : `${coupon.targetValues.length} itens selecionados`}</small></div><button className="icon-btn" onClick={() => { setEditing({ ...coupon }); setSearch(''); setError(''); setNotice('') }} aria-label="Editar cupom"><Pencil /></button></article>)}</div>}
+    {error && <div className="staff-alert error">{error}</div>}
+    <div className="photo-status-filters" role="group" aria-label="Filtrar cupons por situação"><button type="button" className={statusFilter === 'active' ? 'active' : ''} aria-pressed={statusFilter === 'active'} onClick={() => setStatusFilter('active')}>Ativos <span>{activeCount}</span></button><button type="button" className={statusFilter === 'inactive' ? 'active' : ''} aria-pressed={statusFilter === 'inactive'} onClick={() => setStatusFilter('inactive')}>Inativos <span>{coupons.length - activeCount}</span></button></div>
+    {loading && !coupons.length ? <div className="staff-empty"><LoaderCircle className="spin" /> Carregando cupons...</div> : filteredCoupons.length ? <div className="coupon-grid">{filteredCoupons.map((coupon) => <article key={coupon.id} className={!isCouponCurrent(coupon, now) ? 'inactive' : ''}><BadgePercent /><div><strong>{coupon.code}</strong><span>{coupon.description}</span><small>{coupon.discountType === 'percent' ? `${decimalDisplay(coupon.discountValue)}%` : `R$ ${decimalDisplay(coupon.discountValue)}`} · {coupon.scopeType === 'order' ? 'pedido inteiro' : `${coupon.targetValues.length} itens selecionados`}</small></div><button className="icon-btn" onClick={() => { setEditing({ ...coupon }); setSearch(''); setError(''); setNotice('') }} aria-label="Editar cupom"><Pencil /></button></article>)}</div> : <div className="staff-empty">Nenhum cupom {statusFilter === 'active' ? 'ativo' : 'inativo'}.</div>}
     {editing && <div className="banner-modal-backdrop" onMouseDown={() => setEditing(null)}><form className="banner-modal coupon-modal" onSubmit={save} onMouseDown={(event) => event.stopPropagation()}><header className="banner-modal-header"><div><span className="eyebrow">GESTÃO DE CUPONS</span><h2>{editing.id ? 'Editar cupom' : 'Novo cupom'}</h2></div><button type="button" className="icon-btn" onClick={() => setEditing(null)}><X /></button></header><div className="coupon-form">
       <div className="form-row"><label>Código<input value={editing.code} onChange={(event) => setEditing({ ...editing, code: event.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '') })} placeholder="EX: PRIMEIRACOMPRA" required /></label><label>Descrição<input value={editing.description} onChange={(event) => setEditing({ ...editing, description: event.target.value })} required /></label></div>
       <div className="form-row"><label>Tipo de desconto<select value={editing.discountType} onChange={(event) => setEditing({ ...editing, discountType: event.target.value as Coupon['discountType'], discountValue: 0 })}><option value="fixed">Valor fixo</option><option value="percent">Percentual</option></select></label><label>Valor<span className="coupon-value-input">{editing.discountType === 'fixed' && <span aria-hidden="true">R$</span>}<input type="text" inputMode="numeric" autoComplete="off" value={decimalDisplay(editing.discountValue)} onChange={(event) => changeDiscount(event.target.value)} placeholder="0,00" aria-label={editing.discountType === 'percent' ? 'Percentual de desconto' : 'Valor do desconto em reais'} required />{editing.discountType === 'percent' && <span aria-hidden="true">%</span>}</span></label></div>
@@ -105,6 +114,6 @@ export default function CouponManager({ products, suppliers, departments }: Prop
       <div className="form-row"><label>Início opcional<input type="datetime-local" value={localValue(editing.startsAt)} onChange={(event) => setEditing({ ...editing, startsAt: isoValue(event.target.value) })} /></label><label>Encerramento opcional<input type="datetime-local" value={localValue(editing.endsAt)} onChange={(event) => setEditing({ ...editing, endsAt: isoValue(event.target.value) })} /></label></div>
       <label className="checkbox-line"><input type="checkbox" checked={editing.active} onChange={(event) => setEditing({ ...editing, active: event.target.checked })} /> Cupom ativo</label>
       {error && <div className="staff-alert error">{error}</div>}
-    </div><footer className="banner-modal-actions coupon-modal-actions">{editing.id ? <button type="button" className="banner-delete-button" onClick={() => remove(editing)}><Trash2 /> Desativar</button> : <span />}<button type="button" className="secondary-button" onClick={() => setEditing(null)}>Cancelar</button><button className="primary-button" disabled={loading}>{loading ? <LoaderCircle className="spin" /> : <><Save /> Salvar cupom</>}</button></footer></form></div>}
+    </div><footer className="banner-modal-actions coupon-modal-actions">{editing.id && editing.active ? <button type="button" className="banner-delete-button" disabled={loading} onClick={() => remove(editing)}><Trash2 /> Desativar</button> : <span />}<button type="button" className="secondary-button" onClick={() => setEditing(null)}>Cancelar</button><button className="primary-button" disabled={loading}>{loading ? <LoaderCircle className="spin" /> : <><Save /> Salvar cupom</>}</button></footer></form></div>}
   </section>
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, ImageOff, Plus, Save, Search, Star, Trash2 } from 'lucide-react'
 import { authenticatedFetch } from './api'
+import { messageDialog } from './ConfirmDialog'
 import type { StaffCatalogProduct } from './types'
 
 export default function FeaturedProductsManager({ products }: { products: StaffCatalogProduct[] }) {
@@ -9,6 +10,7 @@ export default function FeaturedProductsManager({ products }: { products: StaffC
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  useEffect(() => { if (message) void messageDialog(message).then(() => setMessage('')) }, [message])
 
   useEffect(() => {
     authenticatedFetch('/api/staff/featured-products')
@@ -58,7 +60,6 @@ export default function FeaturedProductsManager({ products }: { products: StaffC
   return <section className="featured-manager">
     <div className="staff-section-heading"><div><h2>Carrossel da página inicial</h2><span>Escolha até 30 produtos para o carrossel abaixo do banner principal. Ajuste a ordem com as setas. Produtos indisponíveis para um cliente ficam ocultos para ele.</span></div></div>
     {error && <div className="staff-alert error">{error}</div>}
-    {message && <div className="staff-alert success">{message}</div>}
     <div className="featured-manager-selected">
       {selectedIds.length === 0 && <div className="staff-empty">Nenhum produto em destaque.</div>}
       {selectedIds.map((id, index) => {

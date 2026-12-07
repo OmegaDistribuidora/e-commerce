@@ -1,6 +1,7 @@
 import { Building2, ImagePlus, LoaderCircle, Save, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { authenticatedFetch } from './api'
+import { messageDialog } from './ConfirmDialog'
 import { ContentSkeleton } from './Skeleton'
 import type { InstitutionalContent } from './types'
 
@@ -40,6 +41,7 @@ export default function InstitutionalEditor() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  useEffect(() => { if (notice) void messageDialog(notice).then(() => setNotice('')) }, [notice])
 
   useEffect(() => {
     fetch('/api/site/institutional').then(async (response) => {
@@ -110,7 +112,6 @@ export default function InstitutionalEditor() {
   return <section className="institutional-editor">
     <div className="staff-section-heading"><div><h2>Sobre a Ômega</h2><span>Edite os textos e imagens exibidos na página institucional da loja.</span></div><a className="secondary-button" href="/sobre" target="_blank" rel="noreferrer">Ver página</a></div>
     {error && <div className="staff-alert error">{error}</div>}
-    {notice && <div className="staff-alert success">{notice}</div>}
 
     <article>
       <header><Building2 /><div><h3>Apresentação</h3><span>Primeiro bloco da página</span></div></header>

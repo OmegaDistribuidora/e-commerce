@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { messageDialog } from "./ConfirmDialog";
 import {
   ArrowLeft,
   ArrowRight,
@@ -606,11 +607,7 @@ export default function AccountPage() {
         password,
       });
       if (updateError) throw updateError;
-      setNotice(
-        emailLink?.mode === "create"
-          ? "Senha criada com sucesso."
-          : "Senha redefinida com sucesso.",
-      );
+      await messageDialog(emailLink?.mode === "create" ? "Senha criada com sucesso." : "Senha redefinida com sucesso.");
       await finishLink();
     } catch (requestError) {
       setError(

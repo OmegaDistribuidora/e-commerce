@@ -912,7 +912,8 @@ img { display: block; max-width: 100%; }
 .pending-customer-data { padding: 16px 20px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: #f8fafc; display: grid; grid-template-columns: .7fr 1fr 1.5fr; gap: 20px; }
 .pending-customer-data p { margin: 0; color: #526579; font-size: 12px; line-height: 1.55; }
 .pending-customer-data b { display: block; margin-bottom: 3px; color: var(--navy); }
-.pending-customer-card > footer { padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.pending-customer-card > footer { padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; }
+.pending-customer-card > footer > span { flex: 1 1 230px; }
 .pending-customer-card > footer span { color: var(--muted); font-size: 11px; }
 .pending-customer-card > footer button { min-width: 170px; display: flex; align-items: center; justify-content: center; gap: 7px; }
 .customer-approval-form { display: flex; align-items: center; gap: 10px; }
@@ -1895,7 +1896,7 @@ img { display: block; max-width: 100%; }
 .staff-settings .staff-form h2 svg { width: 19px; }
 
 /* Popup de confirmação */
-.confirm-overlay { position: fixed; inset: 0; z-index: 400; padding: 20px; background: rgba(4,20,45,.55); backdrop-filter: blur(4px); display: grid; place-items: center; animation: fade-in .18s ease; }
+.confirm-overlay { position: fixed; inset: 0; z-index: 2000; padding: 20px; background: rgba(4,20,45,.55); backdrop-filter: blur(4px); display: grid; place-items: center; animation: fade-in .18s ease; }
 .confirm-dialog { width: min(430px, 100%); padding: 30px 28px 24px; border-radius: 18px; background: #fff; box-shadow: 0 30px 80px rgba(3,20,50,.32); text-align: center; animation: modal-in .22s ease; }
 .confirm-dialog-icon { width: 64px; height: 64px; margin: 0 auto; border-radius: 50%; display: grid; place-items: center; background: #fdecec; color: #d92d20; box-shadow: 0 0 0 8px #fef6f5; }
 .confirm-dialog-icon svg { width: 30px; height: 30px; }
@@ -1905,6 +1906,7 @@ img { display: block; max-width: 100%; }
 .confirm-dialog-message { color: #5d6e85; font-size: 13.5px; line-height: 1.6; }
 .confirm-dialog-message strong { color: #10233f; }
 .confirm-dialog footer { margin-top: 24px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.confirm-dialog footer.acknowledge-only { grid-template-columns: 1fr; }
 .confirm-dialog footer button { min-height: 44px; padding: 0 14px; border-radius: 10px; font-weight: 800; font-size: 13.5px; }
 .confirm-dialog-cancel { border: 1px solid #d6dfeb; background: #fff; color: #33465f; }
 .confirm-dialog-cancel:hover { background: #f5f8fc; }

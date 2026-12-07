@@ -1,4 +1,4 @@
-import { confirmDialog } from "./ConfirmDialog"
+import { confirmDialog, messageDialog } from "./ConfirmDialog"
 import PhotoManager from "./PhotoManager";
 import InstitutionalEditor from "./InstitutionalEditor";
 import CouponManager from "./CouponManager";
@@ -244,8 +244,8 @@ export default function StaffPortal() {
 
   useEffect(() => {
     if (!notice) return undefined;
-    const timeout = window.setTimeout(() => setNotice(""), 5000);
-    return () => window.clearTimeout(timeout);
+    void messageDialog(notice).then(() => setNotice(""));
+    return undefined;
   }, [notice]);
 
   useEffect(() => {
@@ -891,7 +891,9 @@ export default function StaffPortal() {
     if (
       !(await confirmDialog({
         title: "Excluir cliente?",
-        message: <><strong>{name}</strong> (CODCLI {customer.externalId ?? "-"}) perderá o acesso à loja e o e-mail ficará livre para outro cadastro.</>,
+        message: customer.externalId
+          ? <><strong>{name}</strong> (CODCLI {customer.externalId}) perderá o acesso à loja e o e-mail ficará livre para outro cadastro.</>
+          : <><strong>{name}</strong> terá o cadastro pendente excluído. Será necessário refazer o cadastro para solicitar acesso à loja.</>,
         confirmLabel: "Excluir cliente",
         icon: "delete",
       }))
@@ -908,6 +910,7 @@ export default function StaffPortal() {
       setApprovedCustomers((current) =>
         current.filter((item) => item.id !== customer.id),
       );
+      setPendingCustomers((current) => current.filter((item) => item.id !== customer.id));
       setNotice(
         data.orderCount
           ? `${name} excluído. Os ${data.orderCount} pedido(s) dele foram mantidos no histórico.`
@@ -1140,7 +1143,6 @@ export default function StaffPortal() {
           <h1>{staffTabTitles[tab]}</h1>
         </header>
         {error && <div className="staff-alert error">{error}</div>}
-        {notice && <div className="staff-alert success">{notice}</div>}
         {tab === "orders" && (
           <section className="staff-panel staff-orders">
             <div className="staff-toolbar">
@@ -1354,6 +1356,7 @@ export default function StaffPortal() {
                         <UserCheck /> Vincular e aprovar
                       </button>
                     </form>
+                    {user?.role === "ADMIN" && <button type="button" className="banner-delete-button" disabled={loading} onClick={() => void deleteCustomer(customer)}><Trash2 /> Excluir cadastro</button>}
                   </footer>
                 </article>
               ))

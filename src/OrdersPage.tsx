@@ -1,4 +1,4 @@
-import { confirmDialog } from "./ConfirmDialog"
+import { confirmDialog, messageDialog } from "./ConfirmDialog"
 import { useEffect, useState } from "react";
 import {
   BadgePercent,
@@ -59,6 +59,8 @@ export default function OrdersPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  useEffect(() => { if (notice) void messageDialog(notice).then(() => setNotice("")); }, [notice]);
 
   useEffect(() => {
     Promise.all([
@@ -294,7 +296,6 @@ export default function OrdersPage() {
             </div>
           </div>
         )}
-        {notice && <div className="staff-alert success">{notice}</div>}
         {error && <div className="staff-alert error">{error}</div>}
         {loading ? (
           <ContentSkeleton cards={3} />
