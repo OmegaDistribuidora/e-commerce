@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft, CircleUserRound, Headset, ImageOff, LoaderCircle, LockKeyhole, LogOut,
-  MapPin, Menu, Minus, Plus, Search, ShoppingCart, Warehouse, X, ZoomIn,
+  MapPin, Menu, Minus, Plus, ShoppingCart, Warehouse, X, ZoomIn,
   TableProperties,
 } from 'lucide-react'
 import { authenticatedFetch } from './api'
@@ -11,6 +11,7 @@ import { formatCatalogName } from './catalog'
 import { supabase } from './supabase'
 import { PageSkeleton } from './Skeleton'
 import ProductShare from './ProductShare'
+import SearchBox from './SearchBox'
 import type { CartItem, CatalogDepartment, Customer, Partner, Product, StaffUser } from './types'
 
 const whatsappUrl = `https://wa.me/558592020207?text=${encodeURIComponent('Olá! Venho do e-Commerce da Ômega Distribuidora e preciso de atendimento!')}`
@@ -109,11 +110,6 @@ export default function ProductPage({ code }: { code: number }) {
     if (!(await updateCart(nextQuantity))) setQuantityDraft(String(quantity))
   }
 
-  function submitSearch(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    window.location.href = search.trim() ? `/?busca=${encodeURIComponent(search.trim())}` : '/'
-  }
-
   async function logout() {
     await Promise.all([
       supabase.auth.signOut(),
@@ -138,7 +134,7 @@ export default function ProductPage({ code }: { code: number }) {
       <div className="container header-main">
         <a className="mobile-menu-btn icon-btn" href="/#produtos" aria-label="Voltar ao catálogo"><Menu /></a>
         <a className="logo" href="/" aria-label="Ômega Distribuidora — início"><img src="/assets/omega-logo.png" alt="Ômega Distribuidora" /></a>
-        <form className="search-box" onSubmit={submitSearch}><Search size={21} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Busque produtos, marcas ou código" aria-label="Buscar produtos" /><button aria-label="Buscar"><Search size={18} /></button></form>
+        <SearchBox value={search} onChange={setSearch} />
         <a className="account-button" href={staffUser ? '/gestao' : customer ? '/pedidos' : '/conta'}><CircleUserRound /><span><small>{staffUser ? 'Painel interno' : customer ? 'Meus pedidos' : 'Área do cliente'}</small><strong>{staffUser ? `${staffUser.name} · ${staffUser.role}` : customer ? `Bem-vindo(a), ${customer.tradeName || customer.legalName}` : 'Entrar ou cadastrar'}</strong></span></a>
         {(customer || staffUser) && <button className="logout-button" onClick={logout} aria-label="Sair da conta"><LogOut size={19} /><span>Sair</span></button>}
         {!staffUser && <a className="cart-button" href="/?carrinho=1" aria-label={`Abrir carrinho com ${cartCount} ${cartCount === 1 ? 'item' : 'itens'}, valor ${money.format(cartTotal)}`}><span className="cart-icon"><ShoppingCart />{cartCount > 0 && <b>{cartCount}</b>}</span><span><small>Meu carrinho</small><strong>{money.format(cartTotal)}</strong></span></a>}

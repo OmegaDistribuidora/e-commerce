@@ -50,6 +50,7 @@ import {
 } from "./data";
 import { formatCatalogName } from "./catalog";
 import { normalizeSearch, productSearchScore } from "./catalogSearch";
+import SearchBox from "./SearchBox";
 import { supabase } from "./supabase";
 import type {
   Banner,
@@ -883,12 +884,6 @@ function StorePage({
     }, 300);
   }
 
-  function submitSearch(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const value = searchDraft.trim();
-    window.location.assign(value ? `/?busca=${encodeURIComponent(value)}` : "/");
-  }
-
   function catalogUrl(filters: Record<string, string> = {}) {
     const params = new URLSearchParams();
     const search = query.trim();
@@ -1264,26 +1259,7 @@ function StorePage({
           >
             <img src="/assets/omega-logo.png" alt="Ômega Distribuidora" />
           </a>
-          <form className="search-box" role="search" onSubmit={submitSearch}>
-            <Search size={21} />
-            <input
-              value={searchDraft}
-              onChange={(event) => setSearchDraft(event.target.value)}
-              enterKeyHint="search"
-              placeholder="Busque produtos, marcas ou código"
-              aria-label="Buscar produtos"
-            />
-            {searchDraft && (
-              <button
-                type="button"
-                onClick={() => { if (query) window.location.assign("/"); else setSearchDraft(""); }}
-                aria-label="Limpar busca"
-              >
-                <X size={18} />
-              </button>
-            )}
-            <button type="submit" aria-label="Pesquisar"><Search size={18} /></button>
-          </form>
+          <SearchBox value={searchDraft} onChange={setSearchDraft} products={products} loading={loadingProducts} onClear={() => { if (query) window.location.assign('/'); else setSearchDraft('') }} />
           <a
             className="account-button"
             href={staffUser ? "/gestao" : customer ? "/pedidos" : "/conta"}

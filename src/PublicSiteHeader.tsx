@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { CircleUserRound, Headset, LogOut, MapPin, Menu, Search, ShoppingCart } from 'lucide-react'
+import { CircleUserRound, Headset, LogOut, MapPin, Menu, ShoppingCart } from 'lucide-react'
 import { authenticatedFetch } from './api'
 import { cartTotalValue, money } from './data'
 import DepartmentDrawer from './DepartmentDrawer'
+import SearchBox from './SearchBox'
 import { supabase } from './supabase'
 import type { Customer, StaffUser } from './types'
 
@@ -15,6 +16,7 @@ export default function PublicSiteHeader({ active }: { active?: 'about' | 'partn
   const [ready, setReady] = useState(false)
   const [cartCount, setCartCount] = useState(0)
   const [cartTotal, setCartTotal] = useState(0)
+  const [search, setSearch] = useState('')
 
   useEffect(() => {
     authenticatedFetch('/api/auth/me').then(async (response) => response.ok ? response.json() : null).then(async (account) => {
@@ -39,19 +41,13 @@ export default function PublicSiteHeader({ active }: { active?: 'about' | 'partn
     window.location.reload()
   }
 
-  function submitSearch(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const value = String(new FormData(event.currentTarget).get('search') || '').trim()
-    window.location.href = value ? `/?busca=${encodeURIComponent(value)}` : '/'
-  }
-
   return <>
     <div className="topbar"><div className="container topbar-inner"><p aria-busy={!ready}>{!ready ? <>&nbsp;</> : customer ? <>Bem-vindo(a), <strong>{customer.tradeName || customer.legalName}</strong></> : staffUser ? <>Sessão de gestão: <strong>{staffUser.name}</strong></> : <>Tudo o que você precisa, <strong>sempre por perto.</strong></>}</p><div className="topbar-links"><span><MapPin size={15} /> Entregamos em todo o Ceará</span><a href={whatsappUrl} target="_blank" rel="noreferrer">Central de ajuda</a></div></div></div>
     <header className="site-header">
       <div className="container header-main">
         <a className="mobile-menu-btn icon-btn" href="/#produtos"><Menu /></a>
         <a className="logo" href="/"><img src="/assets/omega-logo.png" alt="Ômega Distribuidora" /></a>
-        <form className="search-box" onSubmit={submitSearch}><Search size={21} /><input name="search" placeholder="Busque produtos, marcas ou código" /><button aria-label="Buscar"><Search size={18} /></button></form>
+        <SearchBox value={search} onChange={setSearch} />
         <a className="account-button" href={staffUser ? '/gestao' : customer ? '/pedidos' : '/conta'}><CircleUserRound /><span><small>{staffUser ? 'Painel interno' : customer ? 'Meus pedidos' : 'Área do cliente'}</small><strong>{staffUser ? `${staffUser.name} · ${staffUser.role}` : customer ? `Bem-vindo(a), ${customer.tradeName || customer.legalName}` : 'Entrar ou cadastrar'}</strong></span></a>
         {(customer || staffUser) && <button className="logout-button" onClick={logout}><LogOut size={19} /><span>Sair</span></button>}
         {!staffUser && <a className="cart-button" href="/?carrinho=1"><span className="cart-icon"><ShoppingCart />{cartCount > 0 && <b>{cartCount}</b>}</span><span><small>Meu carrinho</small><strong>{money.format(cartTotal)}</strong></span></a>}
