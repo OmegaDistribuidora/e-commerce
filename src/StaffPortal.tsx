@@ -1337,26 +1337,28 @@ export default function StaffPortal() {
                       Informe o código criado no cadastro comercial. Os dados
                       oficiais substituirão os dados provisórios.
                     </span>
-                    <form
-                      className="customer-approval-form"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        const externalId = String(new FormData(event.currentTarget).get("externalId") || "");
-                        openCustomerLink(customer, externalId);
-                      }}
-                    >
-                      <input
-                        name="externalId"
-                        type="number"
-                        min="1"
-                        placeholder="Código do cliente"
-                        required
-                      />
-                      <button className="primary-button">
-                        <UserCheck /> Vincular e aprovar
-                      </button>
-                    </form>
-                    {user?.role === "ADMIN" && <button type="button" className="banner-delete-button" disabled={loading} onClick={() => void deleteCustomer(customer)}><Trash2 /> Excluir cadastro</button>}
+                    <div className="pending-customer-actions">
+                      <form
+                        className="customer-approval-form"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          const externalId = String(new FormData(event.currentTarget).get("externalId") || "");
+                          openCustomerLink(customer, externalId);
+                        }}
+                      >
+                        <input
+                          name="externalId"
+                          type="number"
+                          min="1"
+                          placeholder="Código do cliente"
+                          required
+                        />
+                        <button className="primary-button">
+                          <UserCheck /> Vincular e aprovar
+                        </button>
+                      </form>
+                      {user?.role === "ADMIN" && <button type="button" className="banner-delete-button" disabled={loading} onClick={() => void deleteCustomer(customer)}><Trash2 /> Excluir cadastro</button>}
+                    </div>
                   </footer>
                 </article>
               ))

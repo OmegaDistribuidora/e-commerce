@@ -25,7 +25,6 @@ import {
   ShieldCheck,
   ShoppingCart,
   SlidersHorizontal,
-  Star,
   Store,
   Truck,
   Trash2,
@@ -1550,10 +1549,13 @@ function StorePage({
 
         {!isBannerDestination && !query && !supplierFilter && !departmentFilter && !sectionFilter && catalogMode === 'featured' && featuredProducts.length > 0 && (
           <section className="container featured-products" aria-label="Produtos em destaque">
-            {(featuredScroll.previous || featuredScroll.next) && <div className="featured-controls">
-              <button type="button" onClick={() => scrollFeatured(-1)} disabled={!featuredScroll.previous} aria-label="Ver destaques anteriores"><ChevronLeft size={20} /></button>
-              <button type="button" onClick={() => scrollFeatured(1)} disabled={!featuredScroll.next} aria-label="Ver próximos destaques"><ChevronRight size={20} /></button>
-            </div>}
+            <div className="featured-heading">
+              <h2>Vale Conferir</h2>
+              <div className="featured-controls">
+                <button type="button" onClick={() => scrollFeatured(-1)} disabled={!featuredScroll.previous} aria-label="Ver produtos anteriores"><ChevronLeft size={20} /></button>
+                <button type="button" onClick={() => scrollFeatured(1)} disabled={!featuredScroll.next} aria-label="Ver próximos produtos"><ChevronRight size={20} /></button>
+              </div>
+            </div>
             <div className="featured-track" ref={featuredTrackRef} tabIndex={0} aria-roledescription="carrossel">
               {featuredProducts.map((product) => (
                 <ProductCard
@@ -1572,7 +1574,6 @@ function StorePage({
                   checkingStock={stockCheckingIds.has(product.id)}
                   campaignQuantities={campaignQuantities}
                   onInvalid={setToast}
-                  featured
                 />
               ))}
             </div>
@@ -2658,7 +2659,6 @@ function CartQuantityField({
 function ProductCard({
   product,
   rank,
-  featured = false,
   addToCart,
   changeQuantity,
   setQuantity,
@@ -2675,7 +2675,6 @@ function ProductCard({
 }: {
   product: Product;
   rank?: number;
-  featured?: boolean;
   addToCart: (product: Product) => Promise<void>;
   changeQuantity: (id: number, delta: number) => Promise<boolean>;
   setQuantity: (id: number, quantity: number) => Promise<boolean>;
@@ -2706,11 +2705,6 @@ function ProductCard({
   return (
     <article className="product-card">
       <div className="product-image-wrap">
-        {featured && (
-          <span className="product-featured-badge">
-            <Star size={14} fill="currentColor" /> Em Destaque
-          </span>
-        )}
         {rank && rank <= 10 && (
           <span className="product-badge">#{rank} em vendas</span>
         )}
