@@ -145,6 +145,7 @@ function StorePage({
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [productsError, setProductsError] = useState("");
   const [query, setQuery] = useState(initialQuery);
+  const [searchDraft, setSearchDraft] = useState(initialQuery);
   const [supplierFilter, setSupplierFilter] = useState(
     initialSupplierFilter ||
       (initialSupplierIds.length === 1 ? String(initialSupplierIds[0]) : ""),
@@ -797,6 +798,7 @@ function StorePage({
 
   function clearFilters() {
     setQuery("");
+    setSearchDraft("");
     setSupplierFilter("");
     setDepartmentFilter("");
     setSectionFilter("");
@@ -819,6 +821,7 @@ function StorePage({
 
   function resetBannerRefinements() {
     setQuery("");
+    setSearchDraft("");
     setSupplierFilter(
       destinationSupplierIds.length === 1 ? String(destinationSupplierIds[0]) : "",
     );
@@ -829,6 +832,7 @@ function StorePage({
 
   function refineBannerDepartment(name: string) {
     setQuery("");
+    setSearchDraft("");
     setSupplierFilter(
       destinationSupplierIds.length === 1 ? String(destinationSupplierIds[0]) : "",
     );
@@ -840,6 +844,7 @@ function StorePage({
 
   function refineBannerSection(departmentName: string, sectionName: string) {
     setQuery("");
+    setSearchDraft("");
     setDepartmentFilter(departmentName);
     setSectionFilter(sectionName);
     setExpandedDepartment(departmentName);
@@ -878,20 +883,10 @@ function StorePage({
     }, 300);
   }
 
-  function selectSearch(value: string) {
-    setQuery(value);
-    setSupplierFilter("");
-    setDepartmentFilter("");
-    setSectionFilter("");
-    setExpandedDepartment("");
-    clearDestinationFilters();
-    setCatalogMode("featured");
-    setVisibleCount(25);
-    window.history.replaceState(
-      {},
-      "",
-      value ? `/?busca=${encodeURIComponent(value)}#produtos` : "/",
-    );
+  function submitSearch(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = searchDraft.trim();
+    window.location.assign(value ? `/?busca=${encodeURIComponent(value)}` : "/");
   }
 
   function catalogUrl(filters: Record<string, string> = {}) {
@@ -902,7 +897,7 @@ function StorePage({
       if (value) params.set(key, value);
     });
     const suffix = params.toString();
-    return `${suffix ? `/?${suffix}` : "/"}#produtos`;
+    return `${suffix ? `/?${suffix}` : "/"}${search ? "" : "#produtos"}`;
   }
 
   function clearCatalogRefinements() {
@@ -1269,29 +1264,26 @@ function StorePage({
           >
             <img src="/assets/omega-logo.png" alt="Ômega Distribuidora" />
           </a>
-          <label className="search-box">
+          <form className="search-box" role="search" onSubmit={submitSearch}>
             <Search size={21} />
             <input
-              value={query}
-              onChange={(event) => selectSearch(event.target.value)}
-              onFocus={() =>
-                productsRef.current?.scrollIntoView({
-                  behavior: "smooth",
-                  block: "start",
-                })
-              }
+              value={searchDraft}
+              onChange={(event) => setSearchDraft(event.target.value)}
+              enterKeyHint="search"
               placeholder="Busque produtos, marcas ou código"
               aria-label="Buscar produtos"
             />
-            {query && (
+            {searchDraft && (
               <button
-                onClick={() => selectSearch("")}
+                type="button"
+                onClick={() => { if (query) window.location.assign("/"); else setSearchDraft(""); }}
                 aria-label="Limpar busca"
               >
                 <X size={18} />
               </button>
             )}
-          </label>
+            <button type="submit" aria-label="Pesquisar"><Search size={18} /></button>
+          </form>
           <a
             className="account-button"
             href={staffUser ? "/gestao" : customer ? "/pedidos" : "/conta"}
@@ -1479,7 +1471,7 @@ function StorePage({
       )}
 
       <main id="top">
-        {!isBannerDestination &&
+        {!isBannerDestination && !query.trim() &&
           (loadingBanners ? (
             <HeroSkeleton />
           ) : slides.length > 0 ? (

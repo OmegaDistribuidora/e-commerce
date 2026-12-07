@@ -59,7 +59,7 @@ export default function CampaignsPage() {
   function submitSearch(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const value = String(new FormData(event.currentTarget).get('search') || '').trim()
-    window.location.href = value ? `/?busca=${encodeURIComponent(value)}#produtos` : '/#produtos'
+    window.location.href = value ? `/?busca=${encodeURIComponent(value)}` : '/'
   }
 
   return <div className="app-shell campaigns-page">

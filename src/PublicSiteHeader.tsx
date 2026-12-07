@@ -42,7 +42,7 @@ export default function PublicSiteHeader({ active }: { active?: 'about' | 'partn
   function submitSearch(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const value = String(new FormData(event.currentTarget).get('search') || '').trim()
-    window.location.href = value ? `/?busca=${encodeURIComponent(value)}#produtos` : '/#produtos'
+    window.location.href = value ? `/?busca=${encodeURIComponent(value)}` : '/'
   }
 
   return <>

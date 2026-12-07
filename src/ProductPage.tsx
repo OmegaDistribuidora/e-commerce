@@ -111,7 +111,7 @@ export default function ProductPage({ code }: { code: number }) {
 
   function submitSearch(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    window.location.href = `/?busca=${encodeURIComponent(search.trim())}#produtos`
+    window.location.href = search.trim() ? `/?busca=${encodeURIComponent(search.trim())}` : '/'
   }
 
   async function logout() {
