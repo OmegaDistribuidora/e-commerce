@@ -896,36 +896,6 @@ function StorePage({
     return `${suffix ? `/?${suffix}` : "/"}${search ? "" : "#produtos"}`;
   }
 
-  function clearCatalogRefinements() {
-    setSupplierFilter("");
-    setDepartmentFilter("");
-    setSectionFilter("");
-    setExpandedDepartment("");
-    clearDestinationFilters();
-    setCatalogMode("featured");
-    setVisibleCount(25);
-    window.history.replaceState({}, "", catalogUrl());
-  }
-
-  function selectSupplier(value: string) {
-    if (!value) {
-      clearCatalogRefinements();
-      return;
-    }
-    setSupplierFilter(value);
-    setDepartmentFilter("");
-    setSectionFilter("");
-    setExpandedDepartment("");
-    clearDestinationFilters();
-    setCatalogMode("featured");
-    setVisibleCount(25);
-    window.history.replaceState(
-      {},
-      "",
-      catalogUrl({ filtroFornecedor: value }),
-    );
-  }
-
   function selectDepartment(name: string) {
     setSupplierFilter("");
     clearDestinationFilters();
@@ -1708,68 +1678,6 @@ function StorePage({
               {filteredProducts.length === 1 ? "produto" : "produtos"}
             </span>
           </div>
-          {!isBannerDestination && (
-            <div className="catalog-filters">
-              <label>
-                Fornecedor
-                <select
-                  value={supplierFilter}
-                  onChange={(event) => selectSupplier(event.target.value)}
-                >
-                  <option value="">Todos os fornecedores</option>
-                  {supplierOptions.map(([id, name]) => (
-                    <option value={id} key={id}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Departamento
-                <select
-                  value={departmentFilter}
-                  onChange={(event) =>
-                    event.target.value
-                      ? selectDepartment(event.target.value)
-                      : clearCatalogRefinements()
-                  }
-                >
-                  <option value="">Todos os departamentos</option>
-                  {departments.map((department) => (
-                    <option
-                      value={department.name}
-                      key={department.code || department.name}
-                    >
-                      {formatCatalogName(department.name)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Seção
-                <select
-                  value={sectionFilter}
-                  onChange={(event) =>
-                    event.target.value
-                      ? selectSection(departmentFilter, event.target.value)
-                      : selectDepartment(departmentFilter)
-                  }
-                  disabled={!selectedDepartment}
-                >
-                  <option value="">Escolha uma seção</option>
-                  {selectedDepartment?.sections.map((section) => (
-                    <option
-                      value={section.name}
-                      key={section.code || section.name}
-                    >
-                      {formatCatalogName(section.name)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button onClick={clearFilters}>Limpar filtros</button>
-            </div>
-          )}
           {loadingProducts ? (
             <div className="catalog-loading">
               <LoaderCircle className="spin" />
