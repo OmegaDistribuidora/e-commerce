@@ -51,6 +51,7 @@ import {
 import { formatCatalogName } from "./catalog";
 import { normalizeSearch, productSearchScore } from "./catalogSearch";
 import SearchBox from "./SearchBox";
+import DepartmentNavMenu from "./DepartmentNavMenu";
 import { supabase } from "./supabase";
 import type {
   Banner,
@@ -1310,12 +1311,7 @@ function StorePage({
         </div>
         <nav className="main-nav" aria-label="Departamentos e seções">
           <div className="container nav-inner department-nav">
-            <button
-              className="categories-button"
-              onClick={() => setMenuOpen(true)}
-            >
-              <Menu size={19} /> Departamentos <ChevronDown size={17} />
-            </button>
+            <DepartmentNavMenu departments={departments} onSelectDepartment={selectDepartment} onSelectSection={selectSection} />
             {loadingNavigation ? (
               <div
                 className="nav-skeleton"

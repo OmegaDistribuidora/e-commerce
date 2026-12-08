@@ -66,10 +66,9 @@ export default function SearchBox({ value, onChange, products, loading = false, 
   return <form className="search-box" role="search" onSubmit={submit} onFocus={() => setFocused(true)} onBlur={(event) => {
     if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false)
   }} onKeyDown={(event) => { if (event.key === 'Escape') { setFocused(false); (event.target as HTMLElement).blur() } }}>
-    <Search size={21} aria-hidden="true" />
-    <input value={value} onChange={(event) => onChange(event.target.value)} enterKeyHint="search" placeholder="Busque produtos, marcas ou código" aria-label="Buscar produtos" aria-expanded={readyQuery} aria-controls="search-preview" autoComplete="off" />
+    <input value={value} onChange={(event) => onChange(event.target.value)} enterKeyHint="search" placeholder="Buscar por produto, marca ou código" aria-label="Buscar produtos" aria-expanded={readyQuery} aria-controls="search-preview" autoComplete="off" />
     {value && <button type="button" onClick={() => { if (onClear) onClear(); else onChange('') }} aria-label="Limpar busca"><X size={18} /></button>}
-    <button type="submit" aria-label="Pesquisar"><Search size={18} /></button>
+    <button type="submit" aria-label="Pesquisar"><Search size={21} /></button>
     {readyQuery && <div className="search-preview" id="search-preview" role="region" aria-label="Prévia da busca">
       <div className="search-preview-heading">Produtos</div>
       {previewLoading ? <div className="search-preview-loading" aria-label="Buscando produtos" aria-busy="true">{[0, 1, 2].map((index) => <div key={index}><Skeleton className="search-preview-skeleton-image" /><span><Skeleton className="search-preview-skeleton-line" /><Skeleton className="search-preview-skeleton-line short" /></span></div>)}</div> : loadError ? <p className="search-preview-state">Não foi possível mostrar a prévia. Pressione Enter para buscar.</p> : matches.length ? <div className="search-preview-list">{matches.slice(0, 5).map((product) => <a key={product.id} href={`/produto/${product.code}`} className="search-preview-item">

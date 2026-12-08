@@ -2035,3 +2035,36 @@ img { display: block; max-width: 100%; }
 @media (min-width: 1101px) and (max-width: 1199px) {
   .department-nav .department-nav-item:nth-of-type(n+4) { display: none; }
 }
+
+/* Navegação principal e menu de departamentos */
+.main-nav, .content-page .main-nav { height: 56px; background: linear-gradient(90deg, #0b3d72, #0a315e); }
+.department-mega { position: relative; z-index: 45; flex: 0 0 230px; height: 100%; }
+.department-mega > .categories-button { width: 100%; min-width: 0; height: 100%; padding: 0 20px 0 10px; justify-content: flex-start; gap: 12px; background: transparent; border-right: 1px solid rgba(255,255,255,.38); font-size: 14px; font-weight: 850; cursor: pointer; }
+.department-mega > .categories-button svg:last-child { margin-left: auto; transform: rotate(90deg); transition: transform .2s ease; }
+.department-mega > .categories-button[aria-expanded="true"] svg:last-child { transform: rotate(-90deg); }
+.department-mega > .categories-button:hover, .department-mega > .categories-button[aria-expanded="true"] { background: rgba(255,255,255,.1); }
+.department-mega-panel { position: absolute; top: 100%; left: 0; width: min(760px, calc(100vw - 36px)); height: min(450px, calc(100dvh - 170px)); min-height: 250px; display: grid; grid-template-columns: minmax(185px, 245px) minmax(0, 1fr); overflow: hidden; border: 1px solid #d7e3f0; border-top: 3px solid var(--orange); border-radius: 0 0 13px 13px; background: #fff; color: var(--navy); box-shadow: 0 20px 48px rgba(3,29,68,.22); }
+.department-mega-list, .department-mega-sections { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #a6b9d0 transparent; }
+.department-mega-list { padding: 9px; background: #f4f7fb; border-right: 1px solid #e0e8f2; }
+.department-mega-list > button { width: 100%; min-height: 43px; padding: 8px 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 0; border-radius: 7px; background: transparent; color: #18334f; text-align: left; font-size: 13px; font-weight: 700; cursor: pointer; }
+.department-mega-list > button:hover, .department-mega-list > button.active { background: #e3eefb; color: #0752a5; }
+.department-mega-list > button.active { box-shadow: inset 3px 0 0 var(--orange); }
+.department-mega-list > button svg { flex: 0 0 auto; }
+.department-mega-list > p, .department-mega-sections > p { padding: 10px 12px; color: #6c7c91; font-size: 13px; }
+.department-mega-details { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.department-mega-heading { padding: 25px 48px 15px 28px; display: grid; gap: 3px; border-bottom: 1px solid #dce6f1; }
+.department-mega-heading strong { font-size: 21px; line-height: 1.2; }
+.department-mega-heading span { color: #637999; font-size: 12px; }
+.department-mega-sections { padding: 12px 20px 8px 28px; }
+.department-mega-sections > button { width: 100%; min-height: 39px; padding: 7px 3px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 0; border-bottom: 1px solid #edf1f6; background: transparent; color: #25446b; text-align: left; font-size: 13px; cursor: pointer; }
+.department-mega-sections > button:hover { color: #0752a5; background: #f6f9fd; }
+.department-mega-sections > button span { color: #8092a8; font-size: 11px; }
+.department-mega-all { margin: 0 20px 16px 28px; padding: 12px 0 0; border: 0; border-top: 1px solid #dce6f1; display: flex; align-items: center; gap: 7px; background: #fff; color: #0752a5; font-size: 13px; font-weight: 850; text-align: left; cursor: pointer; }
+.department-mega-all:hover { color: var(--orange); }
+.department-mega-close { position: absolute; top: 14px; right: 13px; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 50%; background: #eef3f9; color: #506781; cursor: pointer; }
+.department-mega-close:hover { background: #e1ebf8; color: var(--blue); }
+@media (min-width: 761px) and (max-width: 1100px) {
+  .department-nav .department-mega { flex-basis: 180px; }
+  .content-page-nav .department-mega { flex-basis: 180px; }
+  .department-mega > .categories-button { padding: 0 10px; font-size: 12px; gap: 7px; }
+}
