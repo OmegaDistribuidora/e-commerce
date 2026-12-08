@@ -2017,3 +2017,21 @@ img { display: block; max-width: 100%; }
   .referral-orders { padding-left: 24px; }
   .referral-order { grid-template-columns: 1fr 1fr; }
 }
+
+@media (min-width: 761px) and (max-width: 1100px) {
+  .department-nav .department-nav-item { display: none; }
+  .department-nav .categories-button { flex: 0 0 180px; min-width: 180px; padding: 0 14px; }
+  .department-nav .partners-nav-item { margin-left: auto; }
+  .department-nav .nav-campaigns, .department-nav .partners-nav-item, .department-nav .nav-support { flex-shrink: 0; }
+  .content-page-nav { gap: 0; }
+  .content-page-nav > .categories-button { flex-basis: 180px; }
+  .content-page-nav > a { padding: 0 10px; font-size: 12px; white-space: nowrap; }
+}
+
+@media (min-width: 1101px) and (max-width: 1439px) {
+  .department-nav .department-nav-item:nth-of-type(n+5) { display: none; }
+}
+
+@media (min-width: 1101px) and (max-width: 1199px) {
+  .department-nav .department-nav-item:nth-of-type(n+4) { display: none; }
+}
