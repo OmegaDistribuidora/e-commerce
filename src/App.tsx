@@ -1825,14 +1825,10 @@ function StorePage({
             <a href="/parceiros">Nossos parceiros</a>
             <a href="/privacidade">Política de Privacidade</a>
             <a href="/termos-de-uso">Termos de Uso</a>
-            <a href={whatsappUrl} target="_blank" rel="noopener noreferrer">Fale conosco</a>
           </nav>
           <div className="site-footer-column site-footer-contact">
             <h2><Headset size={17} /> Atendimento</h2>
             <span><CalendarDays size={15} /> Segunda a sexta, 8h às 17h</span>
-            <a href={whatsappUrl} target="_blank" rel="noopener noreferrer">
-              <MessageCircle size={15} /> WhatsApp: (85) 9202-0207
-            </a>
             <a className="site-footer-whatsapp" href={whatsappUrl} target="_blank" rel="noopener noreferrer">
               <MessageCircle size={16} /> Falar no WhatsApp
             </a>
