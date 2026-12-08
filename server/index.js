@@ -8,6 +8,7 @@ import { dirname, resolve } from 'node:path'
 import { initializeDatabase, pool, sourcePool } from './db.js'
 import { campaignAllowed, campaignDiscounts, campaignGiftQuantities, normalizedCity, refreshManagedCampaignProducts } from './managed-campaigns.js'
 import { registerCampaignRoutes } from './campaign-routes.js'
+import { registerOrderReportRoute } from './order-report.js'
 import { purchaseMultiple } from './purchase-multiple.js'
 import { isForwardStage, queueOrderStage, startOrderEmailWorker } from './order-email.js'
 import { clearSessionCookie, clearStaffSessionCookie, createSession, getCookie, hashPassword, hashSessionToken, sessionCookie, staffSessionCookie, verifyPassword } from './auth.js'
@@ -4923,6 +4924,8 @@ app.post('/api/orders', couponLimiter, async (request, response, next) => {
     client.release()
   }
 })
+
+registerOrderReportRoute(app, pool)
 
 if (existsSync(distDir)) {
   app.use(express.static(distDir, {

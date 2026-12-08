@@ -88,3 +88,10 @@ Para considerar a versão implantada:
 3. execute uma sincronização manual após mudanças relevantes;
 4. confira os logs e os registros de `product_sync_runs`;
 5. confirme no e-commerce os preços, planos e o horário de atualização das condições de um cliente aprovado.
+## Pedidos do e-commerce no Omega local
+
+A DAG `ecommerce_pedidos_omega` executa a cada duas horas e espelha os cabeçalhos dos pedidos em `filial.pedidos_ecommerce`. A chave primária é `id_pedido_ecommerce`: existe uma linha por pedido, inclusive cancelamentos e bonificações. A coluna `codigo_vendedor_indicacao` identifica pedidos indicados; `dados_pedido` preserva os demais campos do cabeçalho. Itens não são transferidos.
+
+A DAG consulta somente a rota de leitura `GET /api/integrations/reports/orders` por HTTPS. Ela não participa da criação nem da integração dos pedidos. Configure um token exclusivo de pelo menos 32 caracteres em `ECOMMERCE_ORDER_EXPORT_TOKEN` no serviço e na senha da conexão Airflow `ecommerce_orders_export`. A conexão `omega_ecommerce_report_db` aponta para o PostgreSQL local, com permissão de gravação apenas na tabela de destino. Não grave credenciais no repositório.
+
+Crie a tabela com `sql/filial_pedidos_ecommerce.sql`, copie `dags/dag_ecommerce_pedidos_local.py` para o servidor Airflow, execute uma carga manual e confira a contagem antes de ativar o agendamento. O programa `scripts/sync_ecommerce_orders.py` usa páginas de até 500 pedidos, grava em uma transação e interrompe a carga quando a origem fica vazia ou perde mais da metade dos registros. O usuário `omega_api_readonly` recebe somente leitura para o Power BI.
