@@ -9,6 +9,7 @@ import { initializeDatabase, pool, sourcePool } from './db.js'
 import { campaignAllowed, campaignDiscounts, campaignGiftQuantities, normalizedCity, refreshManagedCampaignProducts } from './managed-campaigns.js'
 import { registerCampaignRoutes } from './campaign-routes.js'
 import { registerOrderReportRoute } from './order-report.js'
+import { captureReferralForCheckout, resolvePendingOrderReferral } from './referral-pending.js'
 import { purchaseMultiple } from './purchase-multiple.js'
 import { isForwardStage, queueOrderStage, startOrderEmailWorker } from './order-email.js'
 import { clearSessionCookie, clearStaffSessionCookie, createSession, getCookie, hashPassword, hashSessionToken, sessionCookie, staffSessionCookie, verifyPassword } from './auth.js'
@@ -773,7 +774,7 @@ async function listOrders(whereClause = '', params = [], { limit = null } = {}) 
             o.winthor_released_at, o.winthor_invoiced_at,
             o.winthor_entered_at, o.payment_plan, o.payment_plan_label, o.charging_code, o.charging_label, o.total, o.notes, o.created_at, o.updated_at,
             o.cancelled_at, o.cancelled_by, o.sale_type, o.parent_order_id, po.winthor_order_number AS parent_winthor_order_number,
-            o.winthor_send_status, o.winthor_send_error,
+            o.winthor_send_status, o.winthor_send_error, o.winthor_retry_at,
             o.referral_seller_code, o.referral_seller_name, o.winthor_seller_code, o.winthor_seller_reason,
             c.id AS customer_id, c.legal_name, c.trade_name, c.document, c.email, c.phone,
             su.name AS winthor_entered_by_name,
@@ -838,6 +839,7 @@ async function listOrders(whereClause = '', params = [], { limit = null } = {}) 
     cancelledBy: order.cancelled_by || '',
     sendStatus: order.winthor_send_status || '',
     sendError: order.winthor_send_error || '',
+    sendRetryAt: order.winthor_retry_at || null,
     referral: order.referral_seller_code == null ? null : {
       sellerCode: Number(order.referral_seller_code), sellerName: formatPersonName(order.referral_seller_name),
     },
@@ -3488,6 +3490,12 @@ app.post('/api/customer/referral-code', referralLimiter, async (request, respons
     const seller = await lookupReferralSeller(request.body?.code)
     return response.json({ referral: { code: `OMEGA-${seller.code}`, sellerCode: seller.code, sellerName: seller.name } })
   } catch (error) {
+    if (error instanceof RequestError && error.status === 503) {
+      const code = parseReferralCode(request.body?.code)
+      if (code && code !== DEFAULT_ORDER_SELLER_CODE) {
+        return response.json({ referral: { code: `OMEGA-${code}`, sellerCode: code, sellerName: '', pending: true } })
+      }
+    }
     if (error instanceof RequestError) return response.status(error.status).json({ message: error.message, code: error.code })
     return next(error)
   }
@@ -4125,6 +4133,7 @@ async function sendOrderToWinthor(orderId, staffId) {
   )
   if (!claim.rows.length) throw new RequestError('Este pedido já está sendo enviado ou não pode mais ser enviado.', 409)
   try {
+    await resolvePendingOrderReferral(orderId, pool, lookupReferralSeller)
     const body = await buildWinthorSendRequest(orderId)
     const sent = await postOrderToOmega(body)
     const numped = Number(sent.numped)
@@ -4132,7 +4141,7 @@ async function sendOrderToWinthor(orderId, staffId) {
     await linkOrderToWinthor(orderId, numped, staffId)
     const sellerCode = Number(sent.seller)
     await pool.query(
-      `UPDATE orders SET winthor_send_status='sent', winthor_send_error=NULL,
+      `UPDATE orders SET winthor_send_status='sent', winthor_send_error=NULL, winthor_retry_at=NULL,
          winthor_seller_code=COALESCE($2, winthor_seller_code), winthor_seller_reason=COALESCE($3, winthor_seller_reason)
        WHERE id=$1`,
       [orderId, Number.isSafeInteger(sellerCode) && sellerCode > 0 ? sellerCode : null,
@@ -4141,7 +4150,14 @@ async function sendOrderToWinthor(orderId, staffId) {
     return numped
   } catch (error) {
     const message = error instanceof RequestError || error instanceof OmegaApiError ? error.message : 'Falha inesperada no envio.'
-    await pool.query("UPDATE orders SET winthor_send_status='error', winthor_send_error=$2 WHERE id=$1", [orderId, message.slice(0, 500)])
+    const retryable = (error instanceof RequestError || error instanceof OmegaApiError)
+      && [502, 503, 504].includes(error.status)
+    await pool.query(
+      `UPDATE orders SET winthor_send_status='error', winthor_send_error=$2,
+         winthor_retry_at=CASE WHEN $3::boolean THEN CURRENT_TIMESTAMP + INTERVAL '2 minutes' ELSE NULL END
+       WHERE id=$1`,
+      [orderId, message.slice(0, 500), retryable],
+    )
     throw error
   }
 }
@@ -4160,6 +4176,37 @@ function autoSendOrderToWinthor(orderId) {
       console.warn(`[pedidos] envio automatico do pedido ${orderId} ao WinThor falhou: ${error instanceof Error ? error.message : error}`)
     }
   })
+}
+
+function startOrderSendRetryWorker() {
+  let running = false
+  const retry = async () => {
+    if (running) return
+    running = true
+    try {
+      const pending = await pool.query(
+        `SELECT o.id FROM orders o
+         LEFT JOIN orders parent ON parent.id=o.parent_order_id
+         WHERE o.status='analysis' AND o.winthor_order_number IS NULL
+           AND o.winthor_retry_at <= CURRENT_TIMESTAMP
+           AND (o.winthor_send_status IS DISTINCT FROM 'sending'
+                OR o.winthor_send_started_at < CURRENT_TIMESTAMP - INTERVAL '5 minutes')
+           AND (o.parent_order_id IS NULL OR parent.winthor_order_number IS NOT NULL)
+         ORDER BY o.winthor_retry_at, o.id LIMIT 10`,
+      )
+      for (const order of pending.rows) {
+        await sendOrderToWinthor(Number(order.id), null).catch((error) => {
+          console.warn(`[pedidos] nova tentativa do pedido ${order.id} falhou: ${error.message}`)
+        })
+      }
+    } catch (error) {
+      console.warn('[pedidos] verificação de reenvio adiada:', error.message)
+    } finally {
+      running = false
+    }
+  }
+  setInterval(retry, 60_000).unref()
+  retry()
 }
 
 app.put('/api/staff/orders/:id/winthor', requireCommercialAccess, async (request, response, next) => {
@@ -4777,9 +4824,16 @@ app.post('/api/orders', couponLimiter, async (request, response, next) => {
   if (!parsed.success) return response.status(400).json({ message: parsed.error.issues[0].message })
   // Codigo de indicacao conferido de novo no fechamento (fora da transacao: consulta externa).
   let referral = null
+  let referralPendingCode = null
   if (parsed.data.referralCode) {
+    const code = parseReferralCode(parsed.data.referralCode)
+    if (!code || code === DEFAULT_ORDER_SELLER_CODE) {
+      return response.status(400).json({ message: INVALID_REFERRAL_MESSAGE, code: 'INVALID_REFERRAL' })
+    }
     try {
-      referral = await lookupReferralSeller(parsed.data.referralCode)
+      const captured = await captureReferralForCheckout(code, lookupReferralSeller)
+      referral = captured.seller
+      referralPendingCode = captured.pendingCode
     } catch (error) {
       if (error instanceof RequestError) return response.status(error.status).json({ message: error.message, code: error.code })
       return next(error)
@@ -4857,10 +4911,10 @@ app.post('/api/orders', couponLimiter, async (request, response, next) => {
     const bonusLines = lines.filter((line) => line.isGift || line.lineTotal <= 0)
     const orderResult = await client.query(
       `INSERT INTO orders (customer_id, status, payment_plan, payment_plan_label, stock_branch, total, notes, charging_code, charging_label,
-         referral_seller_code, referral_seller_name)
-       VALUES ($1,'analysis',$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id, created_at`,
+         referral_seller_code, referral_seller_name, referral_pending_code, winthor_retry_at)
+       VALUES ($1,'analysis',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,CURRENT_TIMESTAMP + INTERVAL '2 minutes') RETURNING id, created_at`,
       [request.customer.id, parsed.data.paymentPlan, String(selectedPlan.label).slice(0, 160), pricing.stockBranch, total.toFixed(2), parsed.data.notes,
-        charging.code, charging.label, referral?.code ?? null, referral?.rawName ?? null],
+        charging.code, charging.label, referral?.code ?? null, referral?.rawName ?? null, referralPendingCode],
     )
     const order = orderResult.rows[0]
     const insertLines = async (orderId, orderLines) => {
@@ -4879,8 +4933,8 @@ app.post('/api/orders', couponLimiter, async (request, response, next) => {
     let bonusOrderId = null
     if (bonusLines.length) {
       const bonusResult = await client.query(
-        `INSERT INTO orders (customer_id, status, payment_plan, payment_plan_label, stock_branch, total, notes, sale_type, parent_order_id)
-         VALUES ($1,'analysis','bonificacao','Bonificação',$2,0,'',5,$3) RETURNING id`,
+        `INSERT INTO orders (customer_id, status, payment_plan, payment_plan_label, stock_branch, total, notes, sale_type, parent_order_id, winthor_retry_at)
+         VALUES ($1,'analysis','bonificacao','Bonificação',$2,0,'',5,$3,CURRENT_TIMESTAMP + INTERVAL '2 minutes') RETURNING id`,
         [request.customer.id, pricing.stockBranch, order.id],
       )
       bonusOrderId = Number(bonusResult.rows[0].id)
@@ -4961,6 +5015,7 @@ initializeDatabase()
   .then(() => {
     app.listen(port, '0.0.0.0', () => console.info(`[api] disponível em http://localhost:${port}`))
     startOrderEmailWorker()
+    startOrderSendRetryWorker()
     if (omegaApiConfig()) {
       let checking = false
       const check = async () => {

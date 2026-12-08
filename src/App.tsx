@@ -204,7 +204,7 @@ function StorePage({
   const [appliedCouponCode, setAppliedCouponCode] = useState("");
   // Codigo de indicacao (OMEGA-<vendedor>): a venda vai para o vendedor indicado.
   const [referralDraft, setReferralDraft] = useState("");
-  const [referral, setReferral] = useState<{ code: string; sellerName: string } | null>(null);
+  const [referral, setReferral] = useState<{ code: string; sellerName: string; pending?: boolean } | null>(null);
   const [referralError, setReferralError] = useState("");
   const [referralChecking, setReferralChecking] = useState(false);
   const [quoting, setQuoting] = useState(false);
@@ -1115,7 +1115,7 @@ function StorePage({
         if (data.code === "INVALID_REFERRAL") setReferralDraft("");
         throw new Error(data.message || "Não foi possível validar o código de indicação.");
       }
-      setReferral({ code: data.referral.code, sellerName: data.referral.sellerName });
+      setReferral({ code: data.referral.code, sellerName: data.referral.sellerName, pending: Boolean(data.referral.pending) });
       setReferralDraft(data.referral.code);
     } catch (error) {
       setReferral(null);
@@ -1134,10 +1134,6 @@ function StorePage({
   async function submitOrder(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!customer) return;
-    if (referralDraft.trim() && !referral) {
-      setOrderError("Aplique o código de indicação ou apague o campo antes de finalizar.");
-      return;
-    }
     setSendingOrder(true);
     setOrderError("");
     const form = new FormData(event.currentTarget);
@@ -1149,7 +1145,7 @@ function StorePage({
           customerId: customer.id,
           paymentPlan: form.get("paymentPlan"),
           couponCode: appliedCouponCode,
-          referralCode: referral?.code || "",
+          referralCode: referral?.code || referralDraft.trim(),
           notes: form.get("notes"),
           items: cart.filter((item) => !item.isGift).map((item) => ({
             productId: item.id,
@@ -2290,7 +2286,7 @@ function StorePage({
                     </button>
                   </div>
                 </label>
-                {referral && <p><UserCheck size={17} /><span>Vendedor responsável pela indicação: <strong>{referral.sellerName}</strong></span><b /><button type="button" onClick={removeReferral} aria-label="Remover código de indicação"><X size={15} /></button></p>}
+                {referral && <p><UserCheck size={17} /><span>{referral.pending ? "Código recebido. A indicação será conferida antes do envio do pedido." : <>Vendedor responsável pela indicação: <strong>{referral.sellerName}</strong></>}</span><b /><button type="button" onClick={removeReferral} aria-label="Remover código de indicação"><X size={15} /></button></p>}
                 {referralError && <small className="checkout-referral-error" role="alert">{referralError}</small>}
               </div>
               <div

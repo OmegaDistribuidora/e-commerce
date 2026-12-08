@@ -2087,8 +2087,10 @@ function StaffOrderCard({
             )}
             {order.sendStatus === "error" && order.sendError && (
               <small className="winthor-send-error">
-                O envio automático ao WinThor falhou: {order.sendError} Digite o
-                pedido no WinThor e informe o NUMPED abaixo.
+                O envio automático ao WinThor falhou: {order.sendError}{" "}
+                {order.sendRetryAt
+                  ? "Uma nova tentativa será feita automaticamente. Antes de digitar o pedido manualmente, confira se ele já existe no WinThor."
+                  : "Confira se o pedido já existe no WinThor antes de digitá-lo manualmente e informar o NUMPED abaixo."}
               </small>
             )}
             {order.sendStatus === "sent" ? (
