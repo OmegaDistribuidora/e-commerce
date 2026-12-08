@@ -1547,7 +1547,7 @@ function StorePage({
         >
           {(selectedDepartment || isBannerDestination) && (
             <aside
-              className="taxonomy-sidebar"
+              className={`taxonomy-sidebar${isBannerDestination ? "" : " taxonomy-sidebar-sections"}`}
               aria-label={
                 isBannerDestination
                   ? "Filtros dos produtos"
@@ -1555,37 +1555,27 @@ function StorePage({
               }
             >
               <div className="taxonomy-sidebar-title">
-                <SlidersHorizontal size={18} />
+                {isBannerDestination && <SlidersHorizontal size={18} />}
                 <div>
-                  <strong>
-                    {isBannerDestination ? "Filtros" : "Departamentos"}
-                  </strong>
-                  <span>
-                    {isBannerDestination
-                      ? "Refine os produtos"
-                      : destinationSupplierIds.length > 1
-                        ? "Escolha um fornecedor"
-                        : "Escolha uma seção"}
-                  </span>
+                  <strong>{isBannerDestination ? "Filtros" : "Seções"}</strong>
+                  {isBannerDestination && <span>Refine os produtos</span>}
                 </div>
               </div>
-              <button
-                className={
-                  !departmentFilter &&
-                  (!destinationSupplierIds.length ||
-                    !supplierFilter ||
-                    destinationSupplierIds.length === 1)
-                    ? "active taxonomy-all"
-                    : "taxonomy-all"
-                }
-                onClick={
-                  isBannerDestination ? resetBannerRefinements : clearFilters
-                }
-              >
-                {isBannerDestination
-                  ? "Todos os resultados"
-                  : "Todos os produtos"}
-              </button>
+              {isBannerDestination && (
+                <button
+                  className={
+                    !departmentFilter &&
+                    (!destinationSupplierIds.length ||
+                      !supplierFilter ||
+                      destinationSupplierIds.length === 1)
+                      ? "active taxonomy-all"
+                      : "taxonomy-all"
+                  }
+                  onClick={resetBannerRefinements}
+                >
+                  Todos os resultados
+                </button>
+              )}
               {isBannerDestination && destinationSupplierIds.length > 1 && (
                 <div className="taxonomy-suppliers">
                   {contextualSuppliers.map(([id, name]) => (
@@ -1620,26 +1610,26 @@ function StorePage({
                       className={`taxonomy-department ${open ? "open" : ""}`}
                       key={department.code || department.name}
                     >
-                      <button
-                        className={
-                          departmentFilter === department.name && !sectionFilter
-                            ? "active"
-                            : ""
-                        }
-                        onClick={() => {
-                          if (!isBannerDestination)
-                            selectDepartment(department.name);
-                          else if (departmentFilter === department.name)
-                            setExpandedDepartment(open ? "" : department.name);
-                          else refineBannerDepartment(department.name);
-                        }}
-                      >
-                        <span>
-                          {formatCatalogName(department.name)}
-                          <small>{department.productCount} produtos</small>
-                        </span>
-                        <ChevronDown size={17} />
-                      </button>
+                      {isBannerDestination && (
+                        <button
+                          className={
+                            departmentFilter === department.name && !sectionFilter
+                              ? "active"
+                              : ""
+                          }
+                          onClick={() => {
+                            if (departmentFilter === department.name)
+                              setExpandedDepartment(open ? "" : department.name);
+                            else refineBannerDepartment(department.name);
+                          }}
+                        >
+                          <span>
+                            {formatCatalogName(department.name)}
+                            <small>{department.productCount} produtos</small>
+                          </span>
+                          <ChevronDown size={17} />
+                        </button>
+                      )}
                       {open && (
                         <div className="taxonomy-sections">
                           {department.sections.map((section) => (
@@ -1654,7 +1644,9 @@ function StorePage({
                                       department.name,
                                       section.name,
                                     )
-                                  : selectSection(department.name, section.name)
+                                  : sectionFilter === section.name
+                                    ? selectDepartment(department.name)
+                                    : selectSection(department.name, section.name)
                               }
                             >
                               <span>{formatCatalogName(section.name)}</span>
@@ -1718,9 +1710,6 @@ function StorePage({
           </div>
           {!isBannerDestination && (
             <div className="catalog-filters">
-              <span className="filter-title">
-                <SlidersHorizontal size={18} /> Refinar catálogo
-              </span>
               <label>
                 Fornecedor
                 <select
@@ -1767,7 +1756,7 @@ function StorePage({
                   }
                   disabled={!selectedDepartment}
                 >
-                  <option value="">Todas as seções</option>
+                  <option value="">Escolha uma seção</option>
                   {selectedDepartment?.sections.map((section) => (
                     <option
                       value={section.name}
