@@ -1,6 +1,6 @@
 import { CalendarDays, Headset, LockKeyhole, MessageCircle, ShieldCheck, Truck } from 'lucide-react'
 
-const whatsappUrl = `https://wa.me/558592020207?text=${encodeURIComponent('Olá! Venho do e-Commerce da Ômega Distribuidora e preciso de atendimento!')}`
+const whatsappUrl = `https://wa.me/558532185888?text=${encodeURIComponent('Olá! Venho do e-Commerce da Ômega Distribuidora e preciso de atendimento!')}`
 
 export default function PublicSiteFooter() {
   return <footer className="site-footer">

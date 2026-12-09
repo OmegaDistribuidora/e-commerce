@@ -9,7 +9,7 @@ import { formatCatalogName } from './catalog'
 import { supabase } from './supabase'
 import type { CatalogDepartment, Customer, DiscountCampaign, Partner, StaffUser } from './types'
 
-const whatsappUrl = `https://wa.me/558592020207?text=${encodeURIComponent('Olá! Venho do e-Commerce da Ômega Distribuidora e preciso de atendimento!')}`
+const whatsappUrl = `https://wa.me/558532185888?text=${encodeURIComponent('Olá! Venho do e-Commerce da Ômega Distribuidora e preciso de atendimento!')}`
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC' }).format(new Date(`${String(value).slice(0, 10)}T12:00:00Z`))

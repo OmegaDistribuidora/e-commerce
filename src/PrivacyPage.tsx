@@ -3,7 +3,7 @@ import LegalPageNav, { type LegalSection } from './LegalPageNav'
 import PublicSiteFooter from './PublicSiteFooter'
 import PublicSiteHeader from './PublicSiteHeader'
 
-const privacyWhatsappUrl = `https://wa.me/558592020207?text=${encodeURIComponent('Olá! Gostaria de falar com a Ômega Distribuidora sobre privacidade e meus dados pessoais.')}`
+const privacyWhatsappUrl = `https://wa.me/558532185888?text=${encodeURIComponent('Olá! Gostaria de falar com a Ômega Distribuidora sobre privacidade e meus dados pessoais.')}`
 const sections: LegalSection[] = [
   { id: 'responsavel', label: 'Quem cuida dos seus dados' },
   { id: 'dados', label: 'Quais dados utilizamos' },

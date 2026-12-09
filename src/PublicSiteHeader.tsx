@@ -8,7 +8,7 @@ import SearchBox from './SearchBox'
 import { supabase } from './supabase'
 import type { Customer, StaffUser } from './types'
 
-const whatsappUrl = `https://wa.me/558592020207?text=${encodeURIComponent('Olá! Venho do e-Commerce da Ômega Distribuidora e preciso de atendimento!')}`
+const whatsappUrl = `https://wa.me/558532185888?text=${encodeURIComponent('Olá! Venho do e-Commerce da Ômega Distribuidora e preciso de atendimento!')}`
 
 export default function PublicSiteHeader({ active }: { active?: 'about' | 'partners' | 'privacy' }) {
   const [departmentsOpen, setDepartmentsOpen] = useState(false)

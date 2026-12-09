@@ -15,7 +15,7 @@ import ProductShare from './ProductShare'
 import SearchBox from './SearchBox'
 import type { CartItem, CatalogDepartment, Customer, Partner, Product, StaffUser } from './types'
 
-const whatsappUrl = `https://wa.me/558592020207?text=${encodeURIComponent('Olá! Venho do e-Commerce da Ômega Distribuidora e preciso de atendimento!')}`
+const whatsappUrl = `https://wa.me/558532185888?text=${encodeURIComponent('Olá! Venho do e-Commerce da Ômega Distribuidora e preciso de atendimento!')}`
 
 export default function ProductPage({ code }: { code: number }) {
   const [departmentsOpen, setDepartmentsOpen] = useState(false)

@@ -829,7 +829,7 @@ export default function AccountPage() {
               </p>
               <a
                 className="checkout-button"
-                href="https://wa.me/558592020207?text=Ol%C3%A1!%20Venho%20do%20e-Commerce%20da%20%C3%94mega%20Distribuidora%20e%20preciso%20atualizar%20meu%20e-mail%20para%20acessar%20a%20loja."
+                href="https://wa.me/558532185888?text=Ol%C3%A1!%20Venho%20do%20e-Commerce%20da%20%C3%94mega%20Distribuidora%20e%20preciso%20atualizar%20meu%20e-mail%20para%20acessar%20a%20loja."
                 target="_blank"
                 rel="noreferrer"
               >

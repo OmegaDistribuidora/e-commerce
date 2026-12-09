@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, Headset, ShoppingCart, Store, X } from 'luci
 import { formatCatalogName } from './catalog'
 import type { CatalogDepartment } from './types'
 
-const whatsappUrl = `https://wa.me/558592020207?text=${encodeURIComponent('Olá! Venho do e-Commerce da Ômega Distribuidora e preciso de atendimento!')}`
+const whatsappUrl = `https://wa.me/558532185888?text=${encodeURIComponent('Olá! Venho do e-Commerce da Ômega Distribuidora e preciso de atendimento!')}`
 
 // Lista de departamentos para as páginas fora da loja (campanhas, produto, institucionais).
 // Cada opção abre a loja já filtrada pelo departamento ou seção escolhido.

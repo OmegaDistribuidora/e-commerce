@@ -3,7 +3,7 @@ import LegalPageNav, { type LegalSection } from './LegalPageNav'
 import PublicSiteFooter from './PublicSiteFooter'
 import PublicSiteHeader from './PublicSiteHeader'
 
-const supportUrl = `https://wa.me/558592020207?text=${encodeURIComponent('Olá! Venho do e-commerce da Ômega Distribuidora e preciso de atendimento.')}`
+const supportUrl = `https://wa.me/558532185888?text=${encodeURIComponent('Olá! Venho do e-commerce da Ômega Distribuidora e preciso de atendimento.')}`
 const sections: LegalSection[] = [
   { id: 'sobre', label: 'Sobre a loja' },
   { id: 'cadastro', label: 'Cadastro e acesso' },
