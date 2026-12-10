@@ -78,15 +78,27 @@ export function campaignDiscounts(campaigns, lines) {
     if (campaign.rule_type === 'percent') {
       for (const line of eligible) amounts.set(Number(line.product.id), Math.round(line.units * line.baseUnitPrice * Number(campaign.discount_value)))
     } else if (campaign.rule_type === 'fixed') {
-      const subtotal = eligible.reduce((sum, line) => sum + line.units * line.baseUnitPrice, 0)
-      const appliedTotal = Math.min(Math.round(Number(campaign.discount_value) * 100), Math.round(subtotal * 100))
-      let remaining = appliedTotal
-      for (const [index, line] of eligible.entries()) {
-        const lineMax = Math.round(line.units * line.baseUnitPrice * 100)
-        const amount = index === eligible.length - 1 ? Math.min(remaining, lineMax)
-          : Math.min(remaining, lineMax, Math.round(appliedTotal * (line.units * line.baseUnitPrice / subtotal)))
-        amounts.set(Number(line.product.id), amount)
-        remaining -= amount
+      if (campaign.threshold_basis === 'boxes') {
+        // Valor fixo por caixa completa de cada produto participante.
+        for (const line of eligible) {
+          const boxes = Math.floor(line.units / Math.max(1, Number(line.product.units_per_box || 1)))
+          if (!boxes) continue
+          amounts.set(Number(line.product.id), Math.min(
+            boxes * Math.round(Number(campaign.discount_value) * 100),
+            Math.round(line.units * line.baseUnitPrice * 100),
+          ))
+        }
+      } else {
+        const subtotal = eligible.reduce((sum, line) => sum + line.units * line.baseUnitPrice, 0)
+        const appliedTotal = Math.min(Math.round(Number(campaign.discount_value) * 100), Math.round(subtotal * 100))
+        let remaining = appliedTotal
+        for (const [index, line] of eligible.entries()) {
+          const lineMax = Math.round(line.units * line.baseUnitPrice * 100)
+          const amount = index === eligible.length - 1 ? Math.min(remaining, lineMax)
+            : Math.min(remaining, lineMax, Math.round(appliedTotal * (line.units * line.baseUnitPrice / subtotal)))
+          amounts.set(Number(line.product.id), amount)
+          remaining -= amount
+        }
       }
     }
     for (const [productId, cents] of amounts) {

@@ -26,6 +26,19 @@ test('valor fixo entra uma vez, dividido entre produtos elegíveis', () => {
   assert.equal(capped.get(2).cents, 1000)
 })
 
+test('valor fixo por caixa desconta cada caixa completa, inclusive acima do mínimo', () => {
+  const offer = campaign({ rule_type: 'fixed', discount_value: 12, threshold_basis: 'boxes',
+    threshold_quantity: 1, productIds: new Set([19050]) })
+  assert.equal(campaignDiscounts([offer], [line(19050, 24, 14.58, 12)]).get(19050).cents, 2400)
+  assert.equal(campaignDiscounts([offer], [line(19050, 18, 14.58, 12)]).get(19050).cents, 1200)
+  assert.equal(campaignDiscounts([offer], [line(19050, 6, 14.58, 12)]).size, 0)
+  const mixed = campaignDiscounts([campaign({ ...offer, productIds: new Set([1, 2]) })],
+    [line(1, 12, 10, 12), line(2, 6, 10, 12)])
+  assert.equal(mixed.get(1).cents, 1200)
+  assert.equal(mixed.has(2), false)
+  assert.equal(campaignDiscounts([campaign({ ...offer, discount_value: 200 })], [line(19050, 12, 10, 12)]).get(19050).cents, 12000)
+})
+
 test('caixas completas são somadas sem contar caixas parciais', () => {
   const result = campaignDiscounts([campaign({ threshold_basis: 'boxes', threshold_quantity: 2 })], [line(1, 8), line(2, 6)])
   assert.equal(result.size, 2)

@@ -1278,6 +1278,7 @@ async function priceCartItems(database, pricing, plan, items, customerExternalId
     line.discountAmount = discount
     line.campaignCode = Number(selected.campaign.external_id)
     line.campaignDescription = selected.campaign.name
+    line.campaignRuleType = selected.campaign.rule_type
   }
   for (const item of limited) {
     if (!campaignMap.has(Number(item.external_id))) continue
@@ -2861,6 +2862,7 @@ app.post('/api/customer/quote', couponLimiter, async (request, response, next) =
         productId: Number(line.product.id), units: line.units, baseUnitPrice: line.baseUnitPrice,
         unitPrice: line.unitPrice, lineTotal: line.lineTotal, discountPercent: line.discountPercent, isGift: Boolean(line.isGift),
         campaignCode: line.campaignCode, campaignDescription: line.campaignDescription,
+        campaignRuleType: line.campaignRuleType || null, discountAmount: line.discountAmount || 0,
       })),
       subtotal: selected.subtotal,
       coupon: selected.coupon,

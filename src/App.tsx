@@ -196,6 +196,7 @@ function StorePage({
   const [commercialConditions, setCommercialConditions] =
     useState<CommercialConditions | null>(null);
   const [quote, setQuote] = useState<OrderQuote | null>(null);
+  const [cartPreview, setCartPreview] = useState<{ customerId: number; key: string; quote: OrderQuote } | null>(null);
   // Menor pedido minimo entre os planos do cliente (cada plano do WinThor tem o seu).
   const [cartMinimumOrder, setCartMinimumOrder] = useState(200);
   // Aviso quando o plano escolhido no fechamento exige um pedido minimo maior que o carrinho.
@@ -227,6 +228,27 @@ function StorePage({
   const productsRef = useRef<HTMLElement>(null);
   const heroTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const suppressHeroClickRef = useRef(false);
+  const cartPreviewKey = cart.filter((item) => !item.isGift)
+    .map((item) => `${item.id}:${item.quantity}`).sort().join(',');
+
+  useEffect(() => {
+    if (!cartOpen || !customer?.canOrder || !cartPreviewKey) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await authenticatedFetch('/api/customer/quote', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items: cart.filter((item) => !item.isGift).map((item) => ({ productId: item.id, quantity: item.quantity })) }),
+          signal: controller.signal,
+        });
+        if (!response.ok) return;
+        const result: OrderQuote = await response.json();
+        if (!controller.signal.aborted) setCartPreview({ customerId: customer.id, key: cartPreviewKey, quote: result });
+      } catch { /* O carrinho continua disponível se a prévia não puder ser calculada. */ }
+    }, 180);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [cartOpen, cartPreviewKey, customer?.id, customer?.canOrder]);
 
   useEffect(() => {
     authenticatedFetch("/api/auth/me")
@@ -680,7 +702,9 @@ function StorePage({
     () => campaignQuantitiesForCart(cart),
     [cart],
   );
-  const cartTotal = cart.reduce(
+  const activeCartPreview = cartPreview && cartPreview.customerId === customer?.id && cartPreview.key === cartPreviewKey
+    ? cartPreview.quote : null;
+  const cartTotal = activeCartPreview?.subtotal ?? cart.reduce(
     (sum, item) =>
       sum +
       (productPriceForQuantity(item, item.quantity, campaignQuantities)
@@ -2056,6 +2080,14 @@ function StorePage({
                       item.quantity,
                       campaignQuantities,
                     );
+                    const quotedItem = activeCartPreview?.items.find((line) => line.productId === item.id && Boolean(line.isGift) === Boolean(item.isGift));
+                    const unitPrice = quotedItem?.unitPrice ?? price.unitPrice ?? 0;
+                    const discountLabel = quotedItem?.campaignRuleType === 'fixed' && Number(quotedItem.discountAmount) > 0
+                      ? ` · ${money.format(Number(quotedItem.discountAmount))} de desconto`
+                      : quotedItem?.discountPercent
+                        ? ` · ${quotedItem.discountPercent}% de desconto`
+                        : !quotedItem && !item.isGift && price.discountPercent > 0
+                          ? ` · ${price.discountPercent}% de desconto` : '';
                     return (
                       <div className="cart-item" key={item.isGift ? `gift-${item.giftCampaignCode}-${item.id}` : item.id}>
                         <div className="cart-product-image">
@@ -2069,10 +2101,7 @@ function StorePage({
                           <strong>{item.name}</strong>
                           <small>{item.isGift ? `Brinde da campanha ${item.giftCampaignName || item.giftCampaignCode}` : `Múltiplo de ${item.salesMultiple} unidades`}</small>
                           <span>
-                            {unitMoney.format(price.unitPrice ?? 0)} / unidade
-                            {!item.isGift && price.discountPercent > 0
-                              ? ` · ${price.discountPercent}% de desconto`
-                              : ""}
+                            {unitMoney.format(unitPrice)} / unidade{!item.isGift && discountLabel}
                           </span>
                           {!item.isGift && <div className="quantity-control">
                             <button

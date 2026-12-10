@@ -56,7 +56,7 @@ export type PricePlan = { code: string; label: string }
 
 export type OrderQuote = {
   paymentPlan: PricePlan & { minOrder?: number }
-  items: Array<{ productId: number; units: number; baseUnitPrice: number; unitPrice: number; lineTotal: number; discountPercent: number; campaignCode: number | null; campaignDescription: string | null; isGift?: boolean }>
+  items: Array<{ productId: number; units: number; baseUnitPrice: number; unitPrice: number; lineTotal: number; discountPercent: number; discountAmount?: number; campaignRuleType?: 'fixed' | 'percent' | null; campaignCode: number | null; campaignDescription: string | null; isGift?: boolean }>
   total: number
   subtotal: number
   coupon: null | { code: string; description: string; discountType: 'fixed' | 'percent'; discountValue: number; eligibleSubtotal: number; discountAmount: number }
