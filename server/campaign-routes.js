@@ -1,6 +1,6 @@
 import { managedCampaignSchema } from './validation.js'
 import { normalizedCity, refreshManagedCampaignProducts } from './managed-campaigns.js'
-import { campaignHasCapacity, normalizeCampaignLimit } from './campaign-limits.js'
+import { campaignHasCapacity, campaignRemaining, campaignUsage, normalizeCampaignLimit } from './campaign-limits.js'
 
 async function sourceQuery(sql, params, maxRows = 100) {
   const url = String(process.env.OMEGA_API_URL || '').trim().replace(/\/$/, '')
@@ -38,6 +38,17 @@ function campaignJson(row) {
 }
 
 export function registerCampaignRoutes(app, pool, requireMarketingAccess) {
+  app.get('/api/staff/campaigns/balances', requireMarketingAccess, async (_request, response, next) => {
+    try {
+      const result = await pool.query(`SELECT external_id,total_limit,total_limit_basis FROM discount_campaigns
+        WHERE origin='ecommerce' AND total_limit IS NOT NULL`)
+      const codes = result.rows.map((row) => Number(row.external_id))
+      const usage = await campaignUsage(pool, codes, null)
+      return response.json({ balances: result.rows.map((row) => ({
+        code: Number(row.external_id), remaining: campaignRemaining(row, usage.get(Number(row.external_id))).total,
+      })) })
+    } catch (error) { return next(error) }
+  })
   app.post('/api/staff/campaigns/preview', requireMarketingAccess, async (request, response, next) => {
     try {
       const scope = request.body?.scopeType
@@ -62,13 +73,17 @@ export function registerCampaignRoutes(app, pool, requireMarketingAccess) {
   app.get('/api/staff/campaigns', requireMarketingAccess, async (_request, response, next) => {
     try {
       const result = await pool.query(`SELECT ${campaignFields} FROM discount_campaigns WHERE origin='ecommerce' ORDER BY updated_at DESC,id DESC`)
+      const limitedCodes = result.rows.filter((row) => row.total_limit != null).map((row) => Number(row.external_id))
+      const usage = await campaignUsage(pool, limitedCodes, null)
       const campaigns = await Promise.all(result.rows.map(async (row) => {
         const productResult = await pool.query(
           `SELECT p.external_id AS code,p.name,p.brand,p.supplier_id
            FROM discount_campaign_products cp JOIN products p ON p.id=cp.product_id
            WHERE cp.campaign_id=$1 AND p.active=TRUE ORDER BY p.name`, [row.id],
         )
-        return { ...campaignJson(row), products: productResult.rows.map((product) => ({
+        return { ...campaignJson(row), totalRemaining: row.total_limit == null ? null
+          : campaignRemaining(row, usage.get(Number(row.external_id))).total,
+          products: productResult.rows.map((product) => ({
           code: Number(product.code), name: product.name, brand: product.brand, supplierId: Number(product.supplier_id),
         })) }
       }))

@@ -112,6 +112,7 @@ export type DiscountCampaign = {
   customerLimitBasis?: 'units' | 'boxes'
   totalLimit?: number | null
   totalLimitBasis?: 'units' | 'boxes'
+  totalRemaining?: number | null
   buyQuantity?: number
   freeQuantity?: number
   allowedCities?: string[]

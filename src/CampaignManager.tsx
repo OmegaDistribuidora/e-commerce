@@ -35,6 +35,13 @@ const labelForRule = (item: DiscountCampaign) => item.ruleType === 'buy_get'
   : item.ruleType === 'fixed' ? `R$ ${Number(item.discountValue || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })} de desconto`
     : `${Number(item.discountValue || 0).toLocaleString('pt-BR')}% de desconto`
 
+function remainingLabel(campaign: DiscountCampaign) {
+  if (campaign.totalLimit == null || campaign.totalRemaining == null) return null
+  const quantity = Math.max(0, Number(campaign.totalRemaining))
+  const box = campaign.totalLimitBasis === 'boxes'
+  return `${quantity.toLocaleString('pt-BR', { maximumFractionDigits: 6 })} ${box ? quantity === 1 ? 'caixa' : 'caixas' : quantity === 1 ? 'unidade' : 'unidades'} ${quantity === 1 ? 'restante' : 'restantes'}`
+}
+
 export default function CampaignManager({ campaigns, onChange, products, suppliers, departments }: Props) {
   const [editing, setEditing] = useState<DiscountCampaign | null>(null)
   const [stageIndex, setStageIndex] = useState(0)
@@ -49,7 +56,29 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
   const [statusFilter, setStatusFilter] = useState<'active' | 'inactive'>('active')
   const [today, setToday] = useState(brasiliaDate())
   const [previewProducts, setPreviewProducts] = useState<PreviewProduct[]>([])
+  const [balances, setBalances] = useState<Record<number, number>>({})
   useEffect(() => { const timer = window.setInterval(() => setToday(brasiliaDate()), 60000); return () => window.clearInterval(timer) }, [])
+  useEffect(() => {
+    let active = true
+    let inFlight = false
+    const refresh = async () => {
+      if (!active || inFlight || document.visibilityState !== 'visible') return
+      inFlight = true
+      try {
+        const response = await authenticatedFetch('/api/staff/campaigns/balances', { cache: 'no-store' })
+        if (!response.ok) return
+        const data = await response.json() as { balances: Array<{ code: number; remaining: number }> }
+        if (active && Array.isArray(data.balances)) setBalances(Object.fromEntries(data.balances.map((item) => [item.code, item.remaining])))
+      } catch { /* A próxima consulta tenta novamente sem interromper a gestão. */ }
+      finally { inFlight = false }
+    }
+    void refresh()
+    const timer = window.setInterval(() => { void refresh() }, 15000)
+    const onVisible = () => { if (document.visibilityState === 'visible') void refresh() }
+    window.addEventListener('focus', onVisible)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', onVisible); document.removeEventListener('visibilitychange', onVisible) }
+  }, [])
   useEffect(() => { if (notice) void messageDialog(notice).then(() => setNotice('')) }, [notice])
   const activeCount = campaigns.filter((campaign) => isCampaignCurrent(campaign, today)).length
   const filteredCampaigns = campaigns.filter((campaign) => isCampaignCurrent(campaign, today) === (statusFilter === 'active'))
@@ -222,6 +251,7 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
       const refreshed = await authenticatedFetch('/api/staff/campaigns')
       if (!refreshed.ok) throw new Error('A campanha foi salva, mas a lista não pôde ser atualizada.')
       onChange((await refreshed.json()).campaigns)
+      setBalances({})
       setEditing(null); setNotice('Campanha salva com sucesso.')
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível salvar a campanha.') }
     finally { setLoading(false) }
@@ -233,6 +263,7 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
       const response = await authenticatedFetch(`/api/staff/campaigns/${editing.id}`, { method: 'DELETE' })
       if (!response.ok) throw new Error((await response.json()).message)
       onChange(campaigns.filter((campaign) => campaign.id !== editing.id))
+      setBalances({})
       setEditing(null); setNotice('Campanha excluída.')
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível excluir a campanha.') }
     finally { setLoading(false) }
@@ -241,7 +272,18 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
   return <section className="campaign-manager">
     <div className="staff-section-heading"><div><h2>Clube de Ofertas</h2><span>Crie condições para produtos, seções ou fornecedores e defina o público participante.</span></div><button className="primary-button" onClick={() => open(emptyCampaign())}><Plus /> Nova campanha</button></div>
     <div className="photo-status-filters" role="group" aria-label="Filtrar campanhas por situação"><button type="button" className={statusFilter === 'active' ? 'active' : ''} aria-pressed={statusFilter === 'active'} onClick={() => setStatusFilter('active')}>Ativos <span>{activeCount}</span></button><button type="button" className={statusFilter === 'inactive' ? 'active' : ''} aria-pressed={statusFilter === 'inactive'} onClick={() => setStatusFilter('inactive')}>Inativos <span>{campaigns.length - activeCount}</span></button></div>
-    {filteredCampaigns.length ? <div className="campaign-manager-grid">{filteredCampaigns.map((campaign) => <article key={campaign.code} className={!isCampaignCurrent(campaign, today) ? 'inactive' : ''}><BadgePercent /><div><strong>{campaign.name || campaign.description}</strong><span>{campaign.description}</span><small>{labelForRule(campaign)} · {campaign.products.length} produtos · {isCampaignCurrent(campaign, today) ? 'Ativa' : 'Inativa'}</small></div><button className="icon-btn" onClick={() => open(campaign)} aria-label={`Editar ${campaign.name}`}><Pencil /></button></article>)}</div> : <div className="staff-empty">Nenhuma campanha {statusFilter === 'active' ? 'ativa' : 'inativa'}.</div>}
+    {filteredCampaigns.length ? <div className="campaign-manager-grid">{filteredCampaigns.map((campaign) =>
+      <article key={campaign.code} className={!isCampaignCurrent(campaign, today) ? 'inactive' : ''}>
+        <BadgePercent />
+        <div>
+          <strong>{campaign.name || campaign.description}</strong>
+          <span>{campaign.description}</span>
+          <small>{labelForRule(campaign)} · {campaign.products.length} produtos · {isCampaignCurrent(campaign, today) ? 'Ativa' : 'Inativa'}</small>
+          {remainingLabel({ ...campaign, totalRemaining: balances[campaign.code] ?? campaign.totalRemaining }) &&
+            <small className="campaign-remaining">{remainingLabel({ ...campaign, totalRemaining: balances[campaign.code] ?? campaign.totalRemaining })}</small>}
+        </div>
+        <button className="icon-btn" onClick={() => open(campaign)} aria-label={`Editar ${campaign.name}`}><Pencil /></button>
+      </article>)}</div> : <div className="staff-empty">Nenhuma campanha {statusFilter === 'active' ? 'ativa' : 'inativa'}.</div>}
     {editing && <div className="banner-modal-backdrop" onMouseDown={() => setEditing(null)}><div className="banner-modal campaign-modal" role="dialog" aria-modal="true" aria-label="Editar campanha" onMouseDown={(event) => event.stopPropagation()}>
       <header className="banner-modal-header"><div><span className="eyebrow">GESTÃO DE CAMPANHAS</span><h2>{editing.id ? 'Editar campanha' : 'Nova campanha'}</h2><small>Etapa {stageIndex + 1} de {stages.length}</small></div><button className="icon-btn" onClick={() => setEditing(null)} aria-label="Fechar"><X /></button></header>
       <div className="campaign-form">

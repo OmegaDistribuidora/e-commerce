@@ -1636,6 +1636,7 @@ img { display: block; max-width: 100%; }
 .campaign-manager-grid article strong{font-size:17px}
 .campaign-manager-grid article span{color:#506989;line-height:1.35}
 .campaign-manager-grid article small{font-size:12px;color:#6b7d97}
+.campaign-manager-grid article .campaign-remaining{display:inline-flex;align-self:start;margin-top:5px;padding:5px 9px;border-radius:8px;background:#eaf3ff;color:#074d9d;font-size:12px;font-weight:800}
 .campaign-manager-grid article.inactive{opacity:.58}
 .campaign-modal{width:min(960px,calc(100vw - 28px));max-height:min(90vh,900px);display:flex;flex-direction:column;overflow:hidden}
 .campaign-modal .banner-modal-header,.campaign-modal .banner-modal-actions{flex:none}
