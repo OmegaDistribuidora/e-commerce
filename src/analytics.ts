@@ -11,7 +11,7 @@ let memoryChoice: Choice | null = null
 
 declare global {
   interface Window {
-    dataLayer?: unknown[][]
+    dataLayer?: unknown[]
     gtag?: (...args: unknown[]) => void
   }
 }
@@ -34,7 +34,7 @@ function startAnalytics() {
   if (!allowed() || initialized) return
   initialized = true
   window.dataLayer = window.dataLayer || []
-  window.gtag = (...args: unknown[]) => { window.dataLayer!.push(args) }
+  window.gtag = function () { window.dataLayer!.push(arguments) }
   window.gtag('consent', 'default', {
     analytics_storage: 'granted',
     ad_storage: 'denied',
