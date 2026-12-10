@@ -42,7 +42,7 @@ function startAnalytics() {
     ad_personalization: 'denied',
   })
   window.gtag('js', new Date())
-  window.gtag('config', measurementId, { send_page_view: false })
+  window.gtag('config', measurementId, { send_page_view: false, cookie_domain: window.location.hostname })
   const script = document.createElement('script')
   script.async = true
   script.src = `https://www.googletagmanager.com/gtag/js?id=${measurementId}`
@@ -54,6 +54,9 @@ function removeAnalyticsCookies() {
   const names = document.cookie.split(';').map((part) => part.trim().split('=')[0])
     .filter((name) => name === '_ga' || name.startsWith('_ga_'))
   const domains = ['', window.location.hostname, `.${window.location.hostname}`]
+  if (window.location.hostname.endsWith('.omegadistribuidora.com.br')) {
+    domains.push('.omegadistribuidora.com.br')
+  }
   for (const name of names) for (const domain of domains) {
     document.cookie = `${name}=; Max-Age=0; path=/; SameSite=Lax${domain ? `; domain=${domain}` : ''}`
   }
