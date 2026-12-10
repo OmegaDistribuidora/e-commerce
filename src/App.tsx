@@ -42,7 +42,8 @@ import PrivacyPage from "./PrivacyPage";
 import TermsPage from "./TermsPage";
 import { HeroSkeleton, Skeleton } from "./Skeleton";
 import { authenticatedFetch } from "./api";
-import { analyticsItem, trackBeginCheckout, trackCartChange, trackPurchase, trackViewCart } from './analytics';
+import { analyticsAvailable, analyticsItem, trackBeginCheckout, trackCartChange, trackPurchase, trackViewCart } from './analytics';
+import { cookiePreferencesEvent } from './CookieConsent';
 import {
   campaignQuantitiesForCart,
   money,
@@ -1868,6 +1869,7 @@ function StorePage({
             <a href="/parceiros">Nossos parceiros</a>
             <a href="/privacidade">Política de Privacidade</a>
             <a href="/termos-de-uso">Termos de Uso</a>
+            {analyticsAvailable && <button type="button" className="site-footer-cookie-link" onClick={() => window.dispatchEvent(new Event(cookiePreferencesEvent))}>Preferências de cookies</button>}
           </nav>
           <div className="site-footer-column site-footer-contact">
             <h2><Headset size={17} /> Atendimento</h2>
