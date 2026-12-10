@@ -28,8 +28,8 @@ export default function CookieConsent() {
       <a href="/privacidade">Política de Privacidade</a>
     </div>
     <div className="cookie-consent-actions">
-      <button type="button" className="cookie-reject" onClick={() => decide('rejected')}>Recusar análise</button>
-      <button type="button" className="cookie-accept" onClick={() => decide('accepted')}>Aceitar análise</button>
+      <button type="button" className="cookie-reject" onClick={() => decide('rejected')}>Recusar</button>
+      <button type="button" className="cookie-accept" onClick={() => decide('accepted')}>Aceitar</button>
     </div>
   </div>
 }
