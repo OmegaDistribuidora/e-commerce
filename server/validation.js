@@ -100,6 +100,7 @@ export const orderSchema = z.object({
   notes: z.string().trim().max(1000).optional().default(''),
   couponCode: z.string().trim().toUpperCase().max(40).optional().default(''),
   referralCode: z.string().trim().toUpperCase().max(20).optional().default(''),
+  expectedCampaignCodes: z.array(z.coerce.number().int().positive()).max(200).default([]),
   items: z.array(z.object({
     productId: z.coerce.number().int().positive(),
     quantity: z.coerce.number().int().positive().max(100000),
@@ -156,6 +157,10 @@ export const managedCampaignSchema = z.object({
   discountValue: z.coerce.number().nonnegative().max(99999999),
   thresholdBasis: z.enum(['units', 'boxes']).default('units'),
   thresholdQuantity: z.coerce.number().int().positive().max(1000000).default(1),
+  customerLimit: z.coerce.number().positive().max(100000000).nullable().default(null),
+  customerLimitBasis: z.enum(['units', 'boxes']).default('units'),
+  totalLimit: z.coerce.number().positive().max(100000000).nullable().default(null),
+  totalLimitBasis: z.enum(['units', 'boxes']).default('units'),
   buyQuantity: z.coerce.number().int().positive().max(1000000).default(1),
   freeQuantity: z.coerce.number().int().positive().max(1000000).default(1),
   allowedCustomerIds: z.array(z.coerce.number().int().positive()).max(100000).default([]),

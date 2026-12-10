@@ -1,5 +1,6 @@
 import { managedCampaignSchema } from './validation.js'
 import { normalizedCity, refreshManagedCampaignProducts } from './managed-campaigns.js'
+import { campaignHasCapacity, normalizeCampaignLimit } from './campaign-limits.js'
 
 async function sourceQuery(sql, params, maxRows = 100) {
   const url = String(process.env.OMEGA_API_URL || '').trim().replace(/\/$/, '')
@@ -15,7 +16,7 @@ async function sourceQuery(sql, params, maxRows = 100) {
 }
 
 const campaignFields = `id,external_id,name,description,rule_type,scope_type,target_values,reward_product_codes,reward_items,allow_repeat,
- discount_value,threshold_basis,threshold_quantity,buy_quantity,free_quantity,allowed_customer_ids,
+ discount_value,threshold_basis,threshold_quantity,customer_limit,customer_limit_basis,total_limit,total_limit_basis,buy_quantity,free_quantity,allowed_customer_ids,
  allowed_cities,exclude_network_customers,starts_on,ends_on,active,created_at,updated_at`
 
 function campaignJson(row) {
@@ -26,6 +27,8 @@ function campaignJson(row) {
     rewardItems: (row.reward_items || []).map((item) => ({ code: Number(item.code), quantity: Number(item.quantity) })),
     allowRepeat: Boolean(row.allow_repeat),
     discountValue: Number(row.discount_value), thresholdBasis: row.threshold_basis,
+    customerLimit: row.customer_limit == null ? null : Number(row.customer_limit), customerLimitBasis: row.customer_limit_basis,
+    totalLimit: row.total_limit == null ? null : Number(row.total_limit), totalLimitBasis: row.total_limit_basis,
     thresholdQuantity: Number(row.threshold_quantity), buyQuantity: Number(row.buy_quantity),
     freeQuantity: Number(row.free_quantity), allowedCustomerIds: (row.allowed_customer_ids || []).map(Number),
     allowedCities: row.allowed_cities || [], excludeNetworkCustomers: Boolean(row.exclude_network_customers), startsOn: row.starts_on instanceof Date ? row.starts_on.toISOString().slice(0, 10) : String(row.starts_on).slice(0, 10),
@@ -35,6 +38,27 @@ function campaignJson(row) {
 }
 
 export function registerCampaignRoutes(app, pool, requireMarketingAccess) {
+  app.post('/api/staff/campaigns/preview', requireMarketingAccess, async (request, response, next) => {
+    try {
+      const scope = request.body?.scopeType
+      const targets = request.body?.targetValues
+      if (!['products', 'sections', 'suppliers'].includes(scope) || !Array.isArray(targets) || targets.length > 5000
+        || !targets.every((value) => Number.isSafeInteger(value) && value > 0)) {
+        return response.status(400).json({ message: 'Seleção de produtos inválida.' })
+      }
+      const column = scope === 'products' ? 'external_id' : scope === 'sections' ? 'section_code' : 'supplier_id'
+      const result = await pool.query(`SELECT p.external_id AS code,p.name,p.units_per_box,
+          MIN(pr.price) AS min_price,MAX(pr.price) AS max_price
+        FROM products p LEFT JOIN region_prices rp ON rp.product_id=p.id
+        LEFT JOIN LATERAL (VALUES (rp.price_1),(rp.price_2),(rp.price_3),(rp.price_4),
+          (rp.price_5),(rp.price_6),(rp.price_7)) pr(price) ON pr.price>0
+        WHERE p.active=TRUE AND p.${column}=ANY($1::integer[])
+        GROUP BY p.external_id,p.name,p.units_per_box ORDER BY p.name`, [targets])
+      return response.json({ products: result.rows.map((row) => ({ code: Number(row.code), name: row.name,
+        unitsPerBox: Number(row.units_per_box), minPrice: row.min_price == null ? null : Number(row.min_price),
+        maxPrice: row.max_price == null ? null : Number(row.max_price) })) })
+    } catch (error) { return next(error) }
+  })
   app.get('/api/staff/campaigns', requireMarketingAccess, async (_request, response, next) => {
     try {
       const result = await pool.query(`SELECT ${campaignFields} FROM discount_campaigns WHERE origin='ecommerce' ORDER BY updated_at DESC,id DESC`)
@@ -110,6 +134,25 @@ export function registerCampaignRoutes(app, pool, requireMarketingAccess) {
         await client.query('ROLLBACK')
         return response.status(400).json({ message: 'Um ou mais produtos, seções ou fornecedores não estão disponíveis no catálogo ativo.' })
       }
+      const participantResult = await client.query(`SELECT external_id,units_per_box,sales_multiple,sales_multiple_branch_1
+        FROM products WHERE active=TRUE AND ${item.scopeType === 'products' ? 'external_id' : item.scopeType === 'sections' ? 'section_code' : 'supplier_id'}=ANY($1::integer[])`, [targets])
+      const participants = participantResult.rows
+      const customerLimit = normalizeCampaignLimit(item.customerLimit, item.customerLimitBasis, participants)
+      const totalLimit = normalizeCampaignLimit(item.totalLimit, item.totalLimitBasis, participants)
+      if ((customerLimit != null && customerLimit <= 0) || (totalLimit != null && totalLimit <= 0)) {
+        await client.query('ROLLBACK')
+        return response.status(400).json({ message: 'O limite ajustado pelo múltiplo ficou em zero. Aumente a quantidade.' })
+      }
+      // Each limit must permit at least one order to reach the campaign minimum.
+      const canReach = campaignHasCapacity({
+        rule_type: item.ruleType,threshold_basis:item.thresholdBasis,threshold_quantity:item.thresholdQuantity,
+        buy_quantity:item.buyQuantity,customer_limit:customerLimit,customer_limit_basis:item.customerLimitBasis,
+        total_limit:totalLimit,total_limit_basis:item.totalLimitBasis,
+      }, participants, null)
+      if (!canReach && (customerLimit != null || totalLimit != null)) {
+        await client.query('ROLLBACK')
+        return response.status(400).json({ message: 'Os limites não permitem atingir o mínimo da campanha em um novo pedido.' })
+      }
       if (rewards.length) {
         const available = await client.query('SELECT external_id FROM products WHERE active=TRUE AND external_id=ANY($1::integer[])', [rewards])
         if (available.rows.length !== rewards.length) {
@@ -141,11 +184,12 @@ export function registerCampaignRoutes(app, pool, requireMarketingAccess) {
         `UPDATE discount_campaigns SET name=$2,description=$3,rule_type=$4,scope_type=$5,target_values=$6,
          reward_product_codes=$7,reward_items=$18::jsonb,allow_repeat=$19,discount_value=$8,threshold_basis=$9,threshold_quantity=$10,
          buy_quantity=$11,free_quantity=$12,allowed_customer_ids=$13,allowed_cities=$14,exclude_network_customers=$20,
-         starts_on=$15,ends_on=$16,active=$17,updated_at=CURRENT_TIMESTAMP
+         starts_on=$15,ends_on=$16,active=$17,customer_limit=$21,customer_limit_basis=$22,total_limit=$23,total_limit_basis=$24,updated_at=CURRENT_TIMESTAMP
          WHERE id=$1 AND origin='ecommerce' RETURNING ${campaignFields}`,
         [id,item.name,item.description,item.ruleType,item.scopeType,targets,rewards,item.discountValue,
           item.thresholdBasis,item.ruleType === 'buy_get' ? item.buyQuantity : item.thresholdQuantity,item.buyQuantity,rewardItems.reduce((sum, reward) => sum + reward.quantity, 0) || 1,customerIds,cities,
-          item.startsOn,item.endsOn,item.active,JSON.stringify(rewardItems),item.ruleType === 'buy_get' && item.allowRepeat,item.excludeNetworkCustomers],
+          item.startsOn,item.endsOn,item.active,JSON.stringify(rewardItems),item.ruleType === 'buy_get' && item.allowRepeat,item.excludeNetworkCustomers,
+          customerLimit,item.customerLimitBasis,totalLimit,item.totalLimitBasis],
       )
       await refreshManagedCampaignProducts(client, id)
       await client.query('COMMIT')

@@ -108,6 +108,10 @@ export type DiscountCampaign = {
   discountValue?: number
   thresholdBasis?: 'units' | 'boxes'
   thresholdQuantity?: number
+  customerLimit?: number | null
+  customerLimitBasis?: 'units' | 'boxes'
+  totalLimit?: number | null
+  totalLimitBasis?: 'units' | 'boxes'
   buyQuantity?: number
   freeQuantity?: number
   allowedCities?: string[]
@@ -257,6 +261,8 @@ export type StaffCatalogProduct = {
   package: string
   unitsPerBox: number
   salesMultiple: number
+  salesMultipleBranch1: number
+  sectionCode: number
   image: string | null
 }
 

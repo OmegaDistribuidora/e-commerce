@@ -1146,6 +1146,7 @@ function StorePage({
           paymentPlan: form.get("paymentPlan"),
           couponCode: appliedCouponCode,
           referralCode: referral?.code || referralDraft.trim(),
+          expectedCampaignCodes: [...new Set((quote?.items || []).map((item) => Number(item.campaignCode)).filter((code) => code > 0))],
           notes: form.get("notes"),
           items: cart.filter((item) => !item.isGift).map((item) => ({
             productId: item.id,

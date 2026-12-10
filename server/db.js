@@ -210,6 +210,10 @@ export async function initializeDatabase() {
   await pool.query("ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS reward_items JSONB NOT NULL DEFAULT '[]'::jsonb")
   await pool.query('ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS allow_repeat BOOLEAN NOT NULL DEFAULT FALSE')
   await pool.query('ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS discount_value NUMERIC(14,2) NOT NULL DEFAULT 0')
+  await pool.query('ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS customer_limit NUMERIC(18,6)')
+  await pool.query("ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS customer_limit_basis VARCHAR(8) NOT NULL DEFAULT 'units'")
+  await pool.query('ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS total_limit NUMERIC(18,6)')
+  await pool.query("ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS total_limit_basis VARCHAR(8) NOT NULL DEFAULT 'units'")
   await pool.query("ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS threshold_basis VARCHAR(8) NOT NULL DEFAULT 'units'")
   await pool.query('ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS threshold_quantity INTEGER NOT NULL DEFAULT 1')
   await pool.query('ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS buy_quantity INTEGER NOT NULL DEFAULT 1')
@@ -223,6 +227,43 @@ export async function initializeDatabase() {
   await pool.query("ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS allowed_cities TEXT[] NOT NULL DEFAULT '{}'")
   await pool.query('ALTER TABLE discount_campaigns ADD COLUMN IF NOT EXISTS exclude_network_customers BOOLEAN NOT NULL DEFAULT TRUE')
   await pool.query('CREATE INDEX IF NOT EXISTS idx_discount_campaigns_origin_period ON discount_campaigns(origin,active,starts_on,ends_on)')
+  if (process.env.DATABASE_URL) {
+    await pool.query(`CREATE TABLE IF NOT EXISTS discount_campaign_usage (
+      order_item_id BIGINT NOT NULL REFERENCES order_items(id) ON DELETE CASCADE,
+      order_id BIGINT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      campaign_code INTEGER NOT NULL,
+      customer_external_id INTEGER NOT NULL,
+      quantity_units INTEGER NOT NULL CHECK (quantity_units > 0),
+      units_per_box INTEGER NOT NULL CHECK (units_per_box > 0),
+      released_units INTEGER NOT NULL DEFAULT 0 CHECK (released_units >= 0 AND released_units <= quantity_units),
+      discount_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (order_item_id,campaign_code)
+    )`)
+    await pool.query('CREATE INDEX IF NOT EXISTS idx_discount_campaign_usage_campaign ON discount_campaign_usage(campaign_code,customer_external_id)')
+    await pool.query('CREATE INDEX IF NOT EXISTS idx_discount_campaign_usage_order ON discount_campaign_usage(order_id)')
+    await pool.query(`INSERT INTO discount_campaign_usage
+      (order_item_id,order_id,campaign_code,customer_external_id,quantity_units,units_per_box,released_units)
+      SELECT oi.id,o.id,oi.campaign_code,c.external_id,oi.units,oi.units_per_box,
+             CASE WHEN o.status='cancelled' THEN oi.units ELSE 0 END
+      FROM order_items oi JOIN orders o ON o.id=oi.order_id JOIN customers c ON c.id=o.customer_id
+      WHERE oi.campaign_code IS NOT NULL AND (oi.is_gift=FALSE OR oi.table_unit_price IS NOT NULL)
+        AND c.external_id IS NOT NULL
+      ON CONFLICT (order_item_id,campaign_code) DO NOTHING`)
+    await pool.query(`INSERT INTO discount_campaign_usage
+      (order_item_id,order_id,campaign_code,customer_external_id,quantity_units,units_per_box,released_units)
+      SELECT DISTINCT ON (buy.id,gift.campaign_code) buy.id,paid.id,gift.campaign_code,c.external_id,
+        buy.units,buy.units_per_box,CASE WHEN paid.status='cancelled' OR bonus.status='cancelled' THEN buy.units ELSE 0 END
+      FROM order_items gift
+      JOIN orders bonus ON bonus.id=gift.order_id AND bonus.parent_order_id IS NOT NULL
+      JOIN orders paid ON paid.id=bonus.parent_order_id
+      JOIN order_items buy ON buy.order_id=paid.id AND buy.is_gift=FALSE
+      JOIN discount_campaigns dc ON dc.external_id=gift.campaign_code AND dc.rule_type='buy_get'
+      JOIN discount_campaign_products dcp ON dcp.campaign_id=dc.id AND dcp.product_id=buy.product_id
+      JOIN customers c ON c.id=paid.customer_id
+      WHERE gift.is_gift=TRUE AND c.external_id IS NOT NULL
+      ON CONFLICT (order_item_id,campaign_code) DO NOTHING`)
+  }
   if (process.env.DATABASE_URL) {
     await pool.query(`CREATE TABLE IF NOT EXISTS discount_campaign_customers (
       campaign_id BIGINT NOT NULL REFERENCES discount_campaigns(id) ON DELETE CASCADE,

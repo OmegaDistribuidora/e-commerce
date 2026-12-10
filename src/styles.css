@@ -1681,6 +1681,14 @@ img { display: block; max-width: 100%; }
 .campaign-review dd{margin:4px 0 0;font-weight:700;color:#092b64}
 .campaign-review-list{display:grid;gap:5px;max-height:170px;overflow:auto;overflow-wrap:anywhere}
 .campaign-review-list span+span{border-top:1px solid #e8edf4;padding-top:5px}
+.campaign-limit-settings{margin:0 0 20px;padding:18px;border:1px solid #d9e3f0;border-radius:14px;background:#f7faff}
+.campaign-limit-settings h3,.campaign-review-products h3{margin:0 0 6px;color:#082d66}
+.campaign-limit-settings p,.campaign-review-products p{margin:4px 0 14px;color:#5b6f8d;font-size:14px}
+.campaign-limit-settings .form-row{margin-top:12px}
+.campaign-review-products{margin-top:22px;padding-top:18px;border-top:1px solid #d9e3f0}
+.campaign-review-product{display:grid;gap:5px;padding:12px 0;border-bottom:1px solid #e8edf4;color:#0b2d61}
+.campaign-review-product span{color:#536b8e;font-size:14px}
+.campaign-review-product small{color:#667a98;font-size:12px;line-height:1.5}
 @media(max-width:640px){.campaign-form{padding:18px}.campaign-form .form-row,.campaign-options,.campaign-review dl{grid-template-columns:1fr}.campaign-modal{max-height:94dvh}.campaign-manager-grid{grid-template-columns:1fr}}
 @media(max-width:640px){.campaign-picker-toolbar{align-items:stretch;flex-direction:column}.campaign-picker-toolbar .picker-select-all{align-self:flex-start;min-height:32px}}
 

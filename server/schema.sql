@@ -301,6 +301,10 @@ CREATE TABLE IF NOT EXISTS discount_campaigns (
   reward_items JSONB NOT NULL DEFAULT '[]'::jsonb,
   allow_repeat BOOLEAN NOT NULL DEFAULT FALSE,
   discount_value NUMERIC(14,2) NOT NULL DEFAULT 0,
+  customer_limit NUMERIC(18,6),
+  customer_limit_basis VARCHAR(8) NOT NULL DEFAULT 'units',
+  total_limit NUMERIC(18,6),
+  total_limit_basis VARCHAR(8) NOT NULL DEFAULT 'units',
   threshold_basis VARCHAR(8) NOT NULL DEFAULT 'units',
   threshold_quantity INTEGER NOT NULL DEFAULT 1,
   buy_quantity INTEGER NOT NULL DEFAULT 1,
@@ -326,6 +330,23 @@ CREATE TABLE IF NOT EXISTS discount_campaign_products (
   discount_type TEXT,
   PRIMARY KEY (campaign_id, product_id, sequence)
 );
+
+CREATE TABLE IF NOT EXISTS discount_campaign_usage (
+  order_item_id BIGINT NOT NULL REFERENCES order_items(id) ON DELETE CASCADE,
+  order_id BIGINT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  campaign_code INTEGER NOT NULL,
+  customer_external_id INTEGER NOT NULL,
+  quantity_units INTEGER NOT NULL CHECK (quantity_units > 0),
+  units_per_box INTEGER NOT NULL CHECK (units_per_box > 0),
+  released_units INTEGER NOT NULL DEFAULT 0 CHECK (released_units >= 0 AND released_units <= quantity_units),
+  discount_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (order_item_id,campaign_code)
+);
+CREATE INDEX IF NOT EXISTS idx_discount_campaign_usage_campaign
+  ON discount_campaign_usage(campaign_code,customer_external_id);
+CREATE INDEX IF NOT EXISTS idx_discount_campaign_usage_order
+  ON discount_campaign_usage(order_id);
 
 -- Quando uma campanha possui linhas aqui, somente estes CODCLI podem
 -- visualizá-la e receber seus descontos. Sem linhas, a campanha é geral para

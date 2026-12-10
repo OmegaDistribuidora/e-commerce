@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 import { initializeDatabase, pool, sourcePool } from './db.js'
 import { campaignAllowed, campaignDiscounts, campaignGiftQuantities, normalizedCity, refreshManagedCampaignProducts } from './managed-campaigns.js'
+import { campaignUsage, campaignLimitExceeded, campaignHasCapacity, campaignMeasure, campaignRemaining, releaseCampaignUsage } from './campaign-limits.js'
 import { registerCampaignRoutes } from './campaign-routes.js'
 import { registerOrderReportRoute } from './order-report.js'
 import { captureReferralForCheckout, resolvePendingOrderReferral } from './referral-pending.js'
@@ -730,7 +731,10 @@ async function refreshStaleOrderStatuses(orders) {
         [order.id, winthorStatus.status, winthorStatus.code, winthorStatus.label, checkedAt, winthorOrderNumber,
           winthorStatus.deliveryDate, winthorStatus.releasedAt, winthorStatus.invoicedAt],
         )
-        if (winthorStatus.status === 'cancelled' && previousStatus !== 'cancelled') await queueOrderStage(statusClient, order.id, 'cancelled')
+        if (winthorStatus.status === 'cancelled' && previousStatus !== 'cancelled') {
+          await releaseCampaignUsage(statusClient, order.id)
+          await queueOrderStage(statusClient, order.id, 'cancelled')
+        }
         else if (isForwardStage(previousStatus, winthorStatus.status)) await queueOrderStage(statusClient, order.id, winthorStatus.status)
         await statusClient.query('COMMIT')
       } catch (error) {
@@ -1106,11 +1110,12 @@ async function staffProductPricing(database, productId) {
   }
 }
 
-async function eligibleCartGifts(database, pricing, paidLines, customerExternalId, customerCity) {
+async function eligibleCartGifts(database, pricing, paidLines, customerExternalId, customerCity, changingProductId = null, previousQuantity = 0) {
   const ids = [...new Set(paidLines.map((line) => Number(line.product.id)))]
   if (!ids.length) return []
   const campaigns = await database.query(
     `SELECT dc.external_id,dc.name,dc.rule_type,dc.buy_quantity,dc.threshold_basis,dc.reward_items,dc.allow_repeat,
+            dc.customer_limit,dc.customer_limit_basis,dc.total_limit,dc.total_limit_basis,
             dc.allowed_customer_ids,dc.allowed_cities,dc.exclude_network_customers,dcp.product_id
      FROM discount_campaigns dc JOIN discount_campaign_products dcp ON dcp.campaign_id=dc.id
      WHERE dc.origin='ecommerce' AND dc.active=TRUE AND dc.rule_type='buy_get'
@@ -1124,6 +1129,31 @@ async function eligibleCartGifts(database, pricing, paidLines, customerExternalI
     const campaign = byCampaign.get(code) || { ...row, productIds: new Set() }
     campaign.productIds.add(Number(row.product_id))
     byCampaign.set(code, campaign)
+  }
+  const limitedGifts = [...byCampaign.values()].filter((item) => item.customer_limit != null || item.total_limit != null)
+  const giftUsage = await campaignUsage(database, limitedGifts.map((item) => Number(item.external_id)), customerExternalId)
+  const availableGifts = await availableCampaignCodes(database, limitedGifts.map((item) => Number(item.external_id)),
+    customerExternalId, pricing.restrictedSupplierIds)
+  for (const item of limitedGifts) {
+    const qualified = paidLines.filter((line) => item.productIds.has(Number(line.product.id)))
+    const used = giftUsage.get(Number(item.external_id))
+    if (!availableGifts.has(Number(item.external_id))) {
+      byCampaign.delete(Number(item.external_id))
+    } else if (campaignLimitExceeded(item, qualified, used)) {
+      const changedLine = qualified.find((line) => Number(line.product.id) === Number(changingProductId))
+      if (changedLine) {
+        const remaining = campaignRemaining(item, used)
+        const others = qualified.filter((line) => line !== changedLine)
+        const multiple = purchaseMultiple(pricing, changedLine.product)
+        const capacity = Math.min(
+          (remaining.customer - campaignMeasure(others, item.customer_limit_basis)) * (item.customer_limit_basis === 'boxes' ? Number(changedLine.product.units_per_box) : 1),
+          (remaining.total - campaignMeasure(others, item.total_limit_basis)) * (item.total_limit_basis === 'boxes' ? Number(changedLine.product.units_per_box) : 1),
+        )
+        const maximum = Math.max(0, Math.floor((capacity + 1e-7) / multiple) * multiple)
+        throw new RequestError(`A campanha ${item.name} permite no máximo ${maximum} unidades deste produto no carrinho. Você ainda pode adicionar ${Math.max(0, maximum - previousQuantity)} unidade(s), respeitando o múltiplo de ${multiple}.`, 409, 'CAMPAIGN_LIMIT')
+      }
+      throw new RequestError(`A quantidade da campanha ${item.name} excede o saldo disponível. Ajuste o carrinho.`, 409, 'CAMPAIGN_LIMIT')
+    }
   }
   const proposed = campaignGiftQuantities([...byCampaign.values()], paidLines)
   if (!proposed.length) return []
@@ -1144,11 +1174,12 @@ async function eligibleCartGifts(database, pricing, paidLines, customerExternalI
     validByCampaign.set(gift.campaignCode, (validByCampaign.get(gift.campaignCode) ?? true) && valid)
   }
   return proposed.filter((gift) => validByCampaign.get(gift.campaignCode))
-    .map((gift) => ({ ...gift, product: byCode.get(gift.code) }))
+    .map((gift) => ({ ...gift, product: byCode.get(gift.code),
+      buyProductIds: byCampaign.get(gift.campaignCode)?.productIds || new Set() }))
 }
 
 // Calcula as linhas do carrinho com o preço da região do cliente na tabela do plano escolhido.
-async function priceCartItems(database, pricing, plan, items, customerExternalId = null, customerCity = '') {
+async function priceCartItems(database, pricing, plan, items, customerExternalId = null, customerCity = '', changingProductId = null, previousQuantity = 0) {
   const quantities = new Map()
   for (const item of items) {
     const quantity = (quantities.get(Number(item.productId)) || 0) + Number(item.quantity)
@@ -1210,7 +1241,8 @@ async function priceCartItems(database, pricing, plan, items, customerExternalId
   const campaignResult = await database.query(
     `SELECT dc.external_id,dc.name,dc.rule_type,dc.discount_value,dc.threshold_basis,
             dc.threshold_quantity,dc.buy_quantity,dc.free_quantity,dc.reward_product_codes,dc.reward_items,
-            dc.allowed_customer_ids,dc.allowed_cities,dc.exclude_network_customers,dcp.product_id
+            dc.allowed_customer_ids,dc.allowed_cities,dc.exclude_network_customers,dcp.product_id,
+            dc.customer_limit,dc.customer_limit_basis,dc.total_limit,dc.total_limit_basis
      FROM discount_campaigns dc
      JOIN discount_campaign_products dcp ON dcp.campaign_id=dc.id
      WHERE dc.origin='ecommerce' AND dc.active=TRUE
@@ -1226,6 +1258,15 @@ async function priceCartItems(database, pricing, plan, items, customerExternalId
     campaign.productIds.add(Number(row.product_id))
     campaignMap.set(code, campaign)
   }
+  const limited = [...campaignMap.values()].filter((item) => item.customer_limit != null || item.total_limit != null)
+  const usage = await campaignUsage(database, limited.map((item) => Number(item.external_id)), customerExternalId)
+  const availableLimited = await availableCampaignCodes(database, limited.map((item) => Number(item.external_id)),
+    customerExternalId, pricing.restrictedSupplierIds)
+  for (const item of limited) {
+    if (!availableLimited.has(Number(item.external_id))) {
+      campaignMap.delete(Number(item.external_id))
+    }
+  }
   const discounts = campaignDiscounts([...campaignMap.values()], lines)
   for (const line of lines) {
     const selected = discounts.get(Number(line.product.id))
@@ -1234,10 +1275,38 @@ async function priceCartItems(database, pricing, plan, items, customerExternalId
     line.lineTotal = money2(line.lineTotal - discount)
     line.unitPrice = money2(line.lineTotal / line.units)
     line.discountPercent = money2(discount / (line.units * line.baseUnitPrice) * 100)
+    line.discountAmount = discount
     line.campaignCode = Number(selected.campaign.external_id)
     line.campaignDescription = selected.campaign.name
   }
-  const gifts = await eligibleCartGifts(database, pricing, lines, customerExternalId, customerCity)
+  for (const item of limited) {
+    if (!campaignMap.has(Number(item.external_id))) continue
+    const discounted = lines.filter((line) => line.campaignCode === Number(item.external_id) && line.discountAmount > 0)
+    if (discounted.length && campaignLimitExceeded(item, discounted, usage.get(Number(item.external_id)))) {
+      const remaining = campaignRemaining(item, usage.get(Number(item.external_id)))
+      const changedLine = discounted.find((line) => Number(line.product.id) === Number(changingProductId))
+      if (changedLine) {
+        const others = discounted.filter((line) => line !== changedLine)
+        const multiple = purchaseMultiple(pricing, changedLine.product)
+        const capacity = Math.min(
+          (remaining.customer - campaignMeasure(others, item.customer_limit_basis)) * (item.customer_limit_basis === 'boxes' ? Number(changedLine.product.units_per_box) : 1),
+          (remaining.total - campaignMeasure(others, item.total_limit_basis)) * (item.total_limit_basis === 'boxes' ? Number(changedLine.product.units_per_box) : 1),
+        )
+        const maximum = Math.max(0, Math.floor((capacity + 1e-7) / multiple) * multiple)
+        throw new RequestError(`A campanha ${item.name} permite no máximo ${maximum} unidades deste produto no carrinho. Você ainda pode adicionar ${Math.max(0, maximum - previousQuantity)} unidade(s), respeitando o múltiplo de ${multiple}.`, 409, 'CAMPAIGN_LIMIT')
+      }
+      throw new RequestError(`O limite da campanha ${item.name} foi atingido. Restam ${Number.isFinite(remaining.customer) ? remaining.customer.toLocaleString('pt-BR') : 'sem limite por cliente'} ${item.customer_limit_basis === 'boxes' ? 'caixas' : 'unidades'} para este cliente e ${Number.isFinite(remaining.total) ? remaining.total.toLocaleString('pt-BR') : 'sem limite geral'} ${item.total_limit_basis === 'boxes' ? 'caixas' : 'unidades'} no total. Ajuste o carrinho.`, 409, 'CAMPAIGN_LIMIT')
+    }
+  }
+  const gifts = await eligibleCartGifts(database, pricing, lines, customerExternalId, customerCity, changingProductId, previousQuantity)
+  for (const gift of gifts) {
+    for (const line of lines) {
+      if (gift.buyProductIds.has(Number(line.product.id))) {
+        line.giftCampaignCodes ||= []
+        if (!line.giftCampaignCodes.includes(gift.campaignCode)) line.giftCampaignCodes.push(gift.campaignCode)
+      }
+    }
+  }
   for (const gift of gifts) {
     lines.push({ product: gift.product, units: gift.quantity,
       boxes: Math.max(1, Math.ceil(gift.quantity / Number(gift.product.units_per_box || 1))),
@@ -1397,7 +1466,7 @@ async function validateOrderStock(database, stockBranch, lines) {
   }
 }
 
-async function activeCampaignOffers(database, productIds, customerExternalId = null, customerCity = '', includeAll = false, isNetworkCustomer = false) {
+async function activeCampaignOffers(database, productIds, customerExternalId = null, customerCity = '', includeAll = false, isNetworkCustomer = false, restrictedSupplierIds = []) {
   const ids = [...new Set(productIds.map(Number).filter((value) => Number.isSafeInteger(value) && value > 0))]
   if (!ids.length) return new Map()
   const placeholders = ids.map((_, index) => `$${index + 2}`).join(',')
@@ -1416,8 +1485,10 @@ async function activeCampaignOffers(database, productIds, customerExternalId = n
      ORDER BY dcp.product_id,dcp.discount_percent DESC,dc.external_id`,
     [currentBrasiliaDate(), ...ids, customerExternalId, normalizedCity(customerCity), includeAll, isNetworkCustomer],
   )
+  const visibleCodes = includeAll ? null : await availableCampaignCodes(database, result.rows.map((row) => Number(row.external_id)), customerExternalId, restrictedSupplierIds)
   const offers = new Map()
   for (const row of result.rows) {
+    if (visibleCodes && !visibleCodes.has(Number(row.external_id))) continue
     const productId = Number(row.product_id)
     offers.set(productId, [...(offers.get(productId) || []), {
       campaignCode: Number(row.external_id),
@@ -1429,6 +1500,30 @@ async function activeCampaignOffers(database, productIds, customerExternalId = n
     }])
   }
   return offers
+}
+
+async function availableCampaignCodes(database, codes, customerCode, restrictedSupplierIds = []) {
+  const unique = [...new Set(codes.filter((code) => Number.isSafeInteger(code) && code > 0))]
+  if (!unique.length) return new Set()
+  const result = await database.query(`SELECT dc.external_id,dc.rule_type,dc.threshold_basis,dc.threshold_quantity,dc.buy_quantity,
+      dc.customer_limit,dc.customer_limit_basis,dc.total_limit,dc.total_limit_basis,
+      p.units_per_box,p.sales_multiple,p.sales_multiple_branch_1
+    FROM discount_campaigns dc JOIN discount_campaign_products dcp ON dcp.campaign_id=dc.id
+    JOIN products p ON p.id=dcp.product_id AND p.active=TRUE
+    WHERE dc.external_id=ANY($1::integer[]) AND dc.origin='ecommerce'
+      AND ($2::integer[]='{}'::integer[] OR NOT p.supplier_id=ANY($2::integer[]))`,
+  [unique, postgresIntegerArray(restrictedSupplierIds)])
+  const byCode = new Map()
+  for (const row of result.rows) {
+    const code = Number(row.external_id)
+    const item = byCode.get(code) || { campaign: row, products: [] }
+    item.products.push(row)
+    byCode.set(code, item)
+  }
+  const usage = await campaignUsage(database, [...byCode].filter(([, item]) =>
+    item.campaign.customer_limit != null || item.campaign.total_limit != null).map(([code]) => code), customerCode)
+  return new Set([...byCode].filter(([code, item]) =>
+    campaignHasCapacity(item.campaign, item.products, usage.get(code))).map(([code]) => code))
 }
 
 // Sem NUMPED: so pedidos em analise. Com NUMPED: so Bloqueado (B) ou Liberado (L) no WinThor.
@@ -1455,7 +1550,10 @@ async function markOrderCancelled(orderId, cancelledBy) {
        WHERE id=$1 AND status<>'cancelled' RETURNING id, sale_type`,
       [orderId, cancelledBy],
     )
-    if (result.rows.length && Number(result.rows[0].sale_type) !== 5) await queueOrderStage(client, orderId, 'cancelled')
+    if (result.rows.length) {
+      await releaseCampaignUsage(client, orderId)
+      if (Number(result.rows[0].sale_type) !== 5) await queueOrderStage(client, orderId, 'cancelled')
+    }
     await client.query('COMMIT')
   } catch (error) {
     await client.query('ROLLBACK')
@@ -2847,6 +2945,7 @@ app.get('/api/customer/cart', async (request, response, next) => {
       request.customer.city,
       false,
       pricing.isNetworkCustomer,
+      pricing.restrictedSupplierIds,
     )
     const paidLines = result.rows.map((row) => ({ product: row, units: Number(row.quantity) }))
     const gifts = await eligibleCartGifts(pool, pricing, paidLines, request.customer.external_id, request.customer.city)
@@ -2915,11 +3014,25 @@ app.put('/api/customer/cart/:productId', async (request, response, next) => {
        ON CONFLICT (customer_id) DO UPDATE SET reminder_sent_at=NULL,updated_at=CURRENT_TIMESTAMP`,
       [request.customer.id],
     )
+    const previousCart = await client.query('SELECT quantity FROM customer_cart_items WHERE customer_id=$1 AND product_id=$2', [request.customer.id, productId])
     await client.query(
       `INSERT INTO customer_cart_items(customer_id,product_id,quantity) VALUES ($1,$2,$3)
        ON CONFLICT (customer_id,product_id) DO UPDATE SET quantity=EXCLUDED.quantity,updated_at=CURRENT_TIMESTAMP`,
       [request.customer.id, productId, parsed.data.quantity],
     )
+    if (pricing.plans.length && pricing.region != null) {
+      const cartRows = await client.query('SELECT product_id,quantity FROM customer_cart_items WHERE customer_id=$1', [request.customer.id])
+      const cartItems = cartRows.rows.map((row) => ({ productId: Number(row.product_id), quantity: Number(row.quantity) }))
+      for (const plan of pricing.plans) {
+        try {
+          await priceCartItems(client, pricing, plan, cartItems, request.customer.external_id, request.customer.city,
+            productId, Number(previousCart.rows[0]?.quantity || 0))
+          break
+        } catch (error) {
+          if (!(error instanceof RequestError) || error.code === 'CAMPAIGN_LIMIT') throw error
+        }
+      }
+    }
     await client.query('COMMIT')
     return response.json({ productId, quantity: parsed.data.quantity })
   } catch (error) {
@@ -2988,9 +3101,11 @@ app.get('/api/campaigns', async (request, response, next) => {
        ORDER BY dc.starts_on DESC,dc.external_id,p.orders_last_30_days DESC,p.name,dcp.discount_percent DESC`,
       [currentBrasiliaDate(), postgresIntegerArray(restrictedSupplierIds), customerExternalId, normalizedCity(request.customer?.city), staffView, Boolean(pricing?.isNetworkCustomer)],
     )
+    const visibleCodes = staffView ? null : await availableCampaignCodes(pool, result.rows.map((row) => Number(row.external_id)), customerExternalId, restrictedSupplierIds)
     const campaigns = new Map()
     for (const row of result.rows) {
       const code = Number(row.external_id)
+      if (visibleCodes && !visibleCodes.has(code)) continue
       const campaign = campaigns.get(code) || {
         code, name: row.campaign_name, description: row.description, startsOn: row.starts_on, endsOn: row.ends_on,
         ruleType: row.rule_type, discountValue: Number(row.discount_value),
@@ -3086,6 +3201,10 @@ app.get('/api/products', async (request, response, next) => {
         [campaign, currentBrasiliaDate(), customerExternalId, normalizedCity(request.customer?.city), staffView, request.customer?.sales_channel === 'Redes'],
       )
       const selected = [...new Set(selectedCampaign.rows.map((row) => Number(row.product_id)).filter(Boolean))]
+      if (selected.length && !staffView) {
+        const visible = await availableCampaignCodes(pool, [campaign], customerExternalId)
+        if (!visible.has(campaign)) selected.length = 0
+      }
       if (selected.length) {
         const first = params.length
         params.push(...selected)
@@ -3152,6 +3271,7 @@ app.get('/api/products', async (request, response, next) => {
       request.customer?.city,
       Boolean(request.staff),
       Boolean(pricing?.isNetworkCustomer),
+      pricing?.restrictedSupplierIds || [],
     )
     response.json({
       products: result.rows.map((row) => {
@@ -3381,7 +3501,7 @@ app.get('/api/products/:code', async (request, response, next) => {
       staffPricing = pricingResult
     }
     const availability = request.staff ? new Map() : await productAvailability(pool, [row], pricing)
-    const campaignOffers = await activeCampaignOffers(pool, [Number(row.id)], request.customer?.external_id, request.customer?.city, Boolean(request.staff), Boolean(pricing?.isNetworkCustomer))
+    const campaignOffers = await activeCampaignOffers(pool, [Number(row.id)], request.customer?.external_id, request.customer?.city, Boolean(request.staff), Boolean(pricing?.isNetworkCustomer), pricing?.restrictedSupplierIds || [])
     return response.json({ product: {
       id: Number(row.id), code: Number(row.external_id), supplierId: Number(row.supplier_id || 0),
       brand: row.brand, name: row.name, package: row.package || '', masterPackage: row.master_package || '',
@@ -4473,7 +4593,7 @@ app.get('/api/staff/catalog-products', requireMarketingAccess, async (request, r
       }
     }
     const result = await pool.query(
-      `SELECT p.id,p.external_id,p.supplier_id,p.brand,p.name,p.package,p.units_per_box,p.sales_multiple,p.image_path,
+      `SELECT p.id,p.external_id,p.supplier_id,p.section_code,p.brand,p.name,p.package,p.units_per_box,p.sales_multiple,p.sales_multiple_branch_1,p.image_path,
               p.image_data IS NOT NULL AS image_uploaded,p.image_hidden,p.image_updated_at
        FROM products p WHERE ${conditions.join(' AND ')}
        ORDER BY (p.image_hidden=FALSE AND (p.image_data IS NOT NULL OR p.image_path IS NOT NULL)) DESC,p.brand,p.name LIMIT 20000`,
@@ -4489,7 +4609,9 @@ app.get('/api/staff/catalog-products', requireMarketingAccess, async (request, r
       products: result.rows.map((product) => ({
         id: Number(product.id), code: Number(product.external_id), supplierId: Number(product.supplier_id),
         brand: product.brand, name: product.name, package: product.package,
-        unitsPerBox: Number(product.units_per_box), salesMultiple: Number(product.sales_multiple), image: productImageUrl(product),
+        unitsPerBox: Number(product.units_per_box), salesMultiple: Number(product.sales_multiple),
+        salesMultipleBranch1: Number(product.sales_multiple_branch_1 || product.sales_multiple || 1), sectionCode: Number(product.section_code || 0),
+        image: productImageUrl(product),
       })),
       suppliers: suppliersResult.rows.map((supplier) => ({
         id: Number(supplier.supplier_id), name: supplier.name, productCount: Number(supplier.product_count),
@@ -4874,7 +4996,27 @@ app.post('/api/orders', couponLimiter, async (request, response, next) => {
       return response.status(400).json({ message: 'O plano de pagamento selecionado não está liberado para este cliente.' })
     }
     const charging = chargingForPlan(selectedPlan)
+    // Serialize all limited campaigns before reading their ledger. The lock lasts
+    // through the order and usage inserts, including checkouts from other branches.
+    if (process.env.DATABASE_URL) await client.query(`SELECT id FROM discount_campaigns
+      WHERE origin='ecommerce' AND active=TRUE AND (customer_limit IS NOT NULL OR total_limit IS NOT NULL)
+      ORDER BY id FOR UPDATE`)
     const priced = await priceCartItems(client, pricing, selectedPlan, parsed.data.items, request.customer.external_id, request.customer.city)
+    const appliedCampaignCodes = new Set(priced.lines.map((line) => Number(line.campaignCode)).filter((code) => code > 0))
+    const missingOffers = parsed.data.expectedCampaignCodes.filter((code) => !appliedCampaignCodes.has(code))
+    if (missingOffers.length) {
+      const found = await client.query(`SELECT external_id,name,customer_limit,customer_limit_basis,total_limit,total_limit_basis
+        FROM discount_campaigns WHERE external_id=ANY($1::integer[])`, [missingOffers])
+      const used = await campaignUsage(client, missingOffers, request.customer.external_id)
+      const first = found.rows[0]
+      if (first) {
+        const remaining = campaignRemaining(first, used.get(Number(first.external_id)))
+        const detail = [Number.isFinite(remaining.customer) ? `${remaining.customer.toLocaleString('pt-BR')} ${first.customer_limit_basis === 'boxes' ? 'caixas' : 'unidades'} para este cliente` : null,
+          Number.isFinite(remaining.total) ? `${remaining.total.toLocaleString('pt-BR')} ${first.total_limit_basis === 'boxes' ? 'caixas' : 'unidades'} no total` : null].filter(Boolean).join(' e ')
+        throw new RequestError(`A disponibilidade da oferta ${first.name} mudou${detail ? `: restam ${detail}` : ''}. Revise o carrinho antes de confirmar o pedido.`, 409)
+      }
+      throw new RequestError('A disponibilidade de uma oferta mudou. Revise o carrinho antes de confirmar o pedido.', 409)
+    }
     const { subtotal, total, coupon } = await applyCoupon(client, parsed.data.couponCode, priced.lines, request.customer.id, { lock: true, isNetworkCustomer: pricing.isNetworkCustomer })
     const { lines } = priced
 
@@ -4919,14 +5061,23 @@ app.post('/api/orders', couponLimiter, async (request, response, next) => {
     const order = orderResult.rows[0]
     const insertLines = async (orderId, orderLines) => {
       for (const line of orderLines) {
-        await client.query(
+        const insertedItem = await client.query(
           `INSERT INTO order_items (order_id, product_id, boxes, units, units_per_box, unit_price, line_total, is_gift, campaign_code,
              table_unit_price, tax_increase_percent)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
           [orderId, line.product.id, line.boxes, line.units, line.product.units_per_box, line.unitPrice, line.lineTotal.toFixed(2),
             Boolean(line.isGift) || line.lineTotal <= 0, line.campaignCode,
             line.isGift ? null : line.tablePrice, line.isGift ? null : line.taxIncreasePercent],
         )
+        const consumedCodes = new Set([...(line.giftCampaignCodes || []),
+          ...(!line.isGift && line.campaignCode && Number(line.discountAmount) > 0 ? [line.campaignCode] : [])])
+        for (const code of consumedCodes) {
+          await client.query(`INSERT INTO discount_campaign_usage
+            (order_item_id,order_id,campaign_code,customer_external_id,quantity_units,units_per_box,discount_amount)
+            VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (order_item_id,campaign_code) DO NOTHING`,
+          [insertedItem.rows[0].id, orderId, code, request.customer.external_id,
+            line.units, line.product.units_per_box, code === line.campaignCode ? money2(line.baseUnitPrice * line.units - line.lineTotal) : 0])
+        }
       }
     }
     await insertLines(order.id, paidLines)

@@ -13,6 +13,7 @@ type Props = {
   departments: CatalogDepartment[]
 }
 type Option = { value: string; label: string; detail?: string }
+type PreviewProduct = { code: number; name: string; unitsPerBox: number; minPrice: number | null; maxPrice: number | null }
 type Stage = 'details' | 'scope' | 'rewards' | 'clients' | 'cities' | 'review'
 
 function brasiliaDate(offset = 0) {
@@ -25,6 +26,7 @@ function emptyCampaign(): DiscountCampaign {
     id: 0, code: 0, name: '', description: '', startsOn: brasiliaDate(), endsOn: brasiliaDate(30),
     ruleType: 'percent', scopeType: 'products', targetValues: [], rewardProductCodes: [], rewardItems: [], allowRepeat: false,
     discountValue: 0, thresholdBasis: 'units', thresholdQuantity: 1, buyQuantity: 1,
+    customerLimit: null, customerLimitBasis: 'units', totalLimit: null, totalLimitBasis: 'units',
     freeQuantity: 1, allowedCustomerIds: [], allowedCities: [], excludeNetworkCustomers: true, active: true, products: [],
   }
 }
@@ -46,6 +48,7 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
   const [notice, setNotice] = useState('')
   const [statusFilter, setStatusFilter] = useState<'active' | 'inactive'>('active')
   const [today, setToday] = useState(brasiliaDate())
+  const [previewProducts, setPreviewProducts] = useState<PreviewProduct[]>([])
   useEffect(() => { const timer = window.setInterval(() => setToday(brasiliaDate()), 60000); return () => window.clearInterval(timer) }, [])
   useEffect(() => { if (notice) void messageDialog(notice).then(() => setNotice('')) }, [notice])
   const activeCount = campaigns.filter((campaign) => isCampaignCurrent(campaign, today)).length
@@ -58,6 +61,21 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
       ...(restrictClients ? ['clients'] : []), ...(restrictCities ? ['cities'] : []), 'review'] as Stage[]
   }, [editing?.ruleType, restrictClients, restrictCities])
   const stage = stages[stageIndex] || 'details'
+  const participants = useMemo(() => !editing ? [] : products.filter((product) => editing.scopeType === 'products'
+    ? editing.targetValues?.includes(product.code) : editing.scopeType === 'sections'
+      ? editing.targetValues?.includes(product.sectionCode) : editing.targetValues?.includes(product.supplierId)),
+  [products, editing?.scopeType, editing?.targetValues])
+  const adjustLimit = (limit: number | null | undefined, basis: 'units' | 'boxes' | undefined) => {
+    if (limit == null || !Number.isFinite(limit) || !participants.length) return limit ?? null
+    const steps = participants.map((product) => Math.max(1, product.salesMultipleBranch1 || product.salesMultiple || 1)
+      / (basis === 'boxes' ? Math.max(1, product.unitsPerBox) : 1))
+    return steps.every((step) => Math.abs(step - steps[0]) < 1e-8)
+      ? Math.round(Math.floor((limit + 1e-8) / steps[0]) * steps[0] * 1000000) / 1000000 : limit
+  }
+  const adjustedCustomerLimit = adjustLimit(editing?.customerLimit, editing?.customerLimitBasis)
+  const adjustedTotalLimit = adjustLimit(editing?.totalLimit, editing?.totalLimitBasis)
+  const limitLabel = (value: number | null | undefined, basis: string | undefined) => value == null ? 'Sem limite'
+    : `${value.toLocaleString('pt-BR', { maximumFractionDigits: 6 })} ${basis === 'boxes' ? 'caixas' : 'unidades'}`
   const values = stage === 'scope' ? editing?.targetValues || [] : stage === 'rewards'
     ? (editing?.rewardItems || []).map((item) => item.code) : stage === 'clients' ? editing?.allowedCustomerIds || [] : editing?.allowedCities || []
   const selected = new Set(values.map(String))
@@ -96,6 +114,17 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
   }
 
   useEffect(() => { if (optionsRef.current) optionsRef.current.scrollTop = 0 }, [stage, search])
+  useEffect(() => {
+    if (stage !== 'review' || !editing) return
+    let active = true
+    setPreviewProducts([])
+    authenticatedFetch('/api/staff/campaigns/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scopeType: editing.scopeType, targetValues: editing.targetValues }) })
+      .then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.message); return data.products as PreviewProduct[] })
+      .then((rows) => { if (active) setPreviewProducts(rows) })
+      .catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : 'Não foi possível consultar os preços.') })
+    return () => { active = false }
+  }, [stage, editing?.scopeType, editing?.targetValues?.join(',')])
 
   useEffect(() => {
     if (stage !== 'clients' || !selectedClientCodes) return
@@ -158,6 +187,12 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
   }
   function nextStage() {
     if (!editing) return
+    if (stage === 'details' && [editing.customerLimit, editing.totalLimit].some((limit) => limit != null && (!Number.isFinite(limit) || limit <= 0))) {
+      setError('Informe limites positivos ou deixe os campos em branco.'); return
+    }
+    if (stage === 'scope' && ((adjustedCustomerLimit != null && adjustedCustomerLimit <= 0) || (adjustedTotalLimit != null && adjustedTotalLimit <= 0))) {
+      setError('O limite ajustado pelo múltiplo ficou em zero. Aumente a quantidade.'); return
+    }
     if (stage === 'details' && (!editing.name?.trim() || !editing.description.trim() || !editing.startsOn || !editing.endsOn || editing.endsOn < editing.startsOn || (editing.ruleType !== 'buy_get' && (!editing.discountValue || editing.discountValue > (editing.ruleType === 'percent' ? 100 : 99999999))))) {
       setError('Preencha nome, descrição, período e desconto válidos.'); return
     }
@@ -174,9 +209,11 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
   }
   async function save() {
     if (!editing) return
+    if (!previewProducts.length) { setError('Aguarde o resumo dos produtos antes de salvar.'); return }
     setLoading(true); setError('')
     try {
-      const payload = { ...editing, allowedCustomerIds: restrictClients ? editing.allowedCustomerIds : [], allowedCities: restrictCities ? editing.allowedCities : [] }
+      const payload = { ...editing, customerLimit: adjustedCustomerLimit, totalLimit: adjustedTotalLimit,
+        allowedCustomerIds: restrictClients ? editing.allowedCustomerIds : [], allowedCities: restrictCities ? editing.allowedCities : [] }
       const response = await authenticatedFetch(editing.id ? `/api/staff/campaigns/${editing.id}` : '/api/staff/campaigns', {
         method: editing.id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       })
@@ -214,11 +251,25 @@ export default function CampaignManager({ campaigns, onChange, products, supplie
           <div className="form-row"><label>Produtos participantes<select value={editing.scopeType} onChange={(event) => update({ scopeType: event.target.value as DiscountCampaign['scopeType'], targetValues: [] })}><option value="products">Produtos específicos</option><option value="sections">Seções</option><option value="suppliers">Fornecedores</option></select></label><label>Contar a partir de<select value={editing.thresholdBasis} onChange={(event) => update({ thresholdBasis: event.target.value as DiscountCampaign['thresholdBasis'] })}><option value="units">Unidades somadas</option><option value="boxes">Caixas completas somadas</option></select></label></div>
           {editing.ruleType === 'buy_get' ? <><label>Compre X {editing.thresholdBasis === 'boxes' ? 'caixas' : 'unidades'} dos produtos participantes<input type="number" min="1" value={editing.buyQuantity} onChange={(event) => update({ buyQuantity: Number(event.target.value) })} /></label><label className="campaign-repeat-toggle"><input type="checkbox" checked={!editing.allowRepeat} onChange={(event) => update({ allowRepeat: !event.target.checked })} /><span><strong>Brinde uma vez por pedido</strong><small>Mesmo comprando duas vezes a quantidade mínima, o cliente recebe cada brinde apenas uma vez.</small></span></label></> : <div className="form-row"><label>{editing.ruleType === 'percent' ? 'Desconto (%)' : 'Desconto (R$)'}<input type="number" min="0.01" max={editing.ruleType === 'percent' ? 100 : undefined} step="0.01" value={editing.discountValue || ''} onChange={(event) => update({ discountValue: Number(event.target.value) })} /></label><label>A partir de quantas {editing.thresholdBasis === 'boxes' ? 'caixas' : 'unidades'}?<input type="number" min="1" value={editing.thresholdQuantity} onChange={(event) => update({ thresholdQuantity: Number(event.target.value) })} /></label></div>}
           <div className="form-row"><label>Início<input type="date" value={String(editing.startsOn).slice(0, 10)} onChange={(event) => update({ startsOn: event.target.value })} /></label><label>Fim<input type="date" value={String(editing.endsOn).slice(0, 10)} onChange={(event) => update({ endsOn: event.target.value })} /></label></div>
+          <div className="campaign-limit-settings"><h3>Limites da campanha</h3><p>Opcionais. Somam todos os produtos e pedidos durante a vigência.</p>
+            <div className="form-row"><label>Limite por cliente<input type="number" min="0.000001" step="0.000001" placeholder="Sem limite" value={editing.customerLimit ?? ''} onChange={(event) => update({ customerLimit: event.target.value === '' ? null : Number(event.target.value) })} /></label><label>Medida<select value={editing.customerLimitBasis || 'units'} onChange={(event) => update({ customerLimitBasis: event.target.value as 'units' | 'boxes' })}><option value="units">Unidades</option><option value="boxes">Caixas</option></select></label></div>
+            <div className="form-row"><label>Limite geral<input type="number" min="0.000001" step="0.000001" placeholder="Sem limite" value={editing.totalLimit ?? ''} onChange={(event) => update({ totalLimit: event.target.value === '' ? null : Number(event.target.value) })} /></label><label>Medida<select value={editing.totalLimitBasis || 'units'} onChange={(event) => update({ totalLimitBasis: event.target.value as 'units' | 'boxes' })}><option value="units">Unidades</option><option value="boxes">Caixas</option></select></label></div>
+            {(editing.customerLimit != null && editing.customerLimit !== adjustedCustomerLimit) && <p>Limite por cliente ajustado pelo múltiplo da filial 1: <strong>{limitLabel(adjustedCustomerLimit, editing.customerLimitBasis)}</strong>.</p>}
+            {(editing.totalLimit != null && editing.totalLimit !== adjustedTotalLimit) && <p>Limite geral ajustado pelo múltiplo da filial 1: <strong>{limitLabel(adjustedTotalLimit, editing.totalLimitBasis)}</strong>.</p>}
+          </div>
           <div className="campaign-audience-toggles"><label><input type="checkbox" checked={restrictClients} onChange={(event) => { setRestrictClients(event.target.checked); update({ allowedCustomerIds: [] }) }} /> Restringir por cliente</label><label><input type="checkbox" checked={restrictCities} onChange={(event) => { setRestrictCities(event.target.checked); update({ allowedCities: [] }) }} /> Restringir por cidade</label><label><input type="checkbox" checked={editing.excludeNetworkCustomers ?? false} onChange={(event) => update({ excludeNetworkCustomers: event.target.checked })} /> Não disponibilizar para clientes de redes</label><label><input type="checkbox" checked={editing.active} onChange={(event) => update({ active: event.target.checked })} /> Campanha ativa</label></div>
         </>}
         {['scope', 'rewards', 'clients', 'cities'].includes(stage) && <><h3>{stage === 'scope' ? `Selecione ${editing.scopeType === 'products' ? 'os produtos' : editing.scopeType === 'sections' ? 'as seções' : 'os fornecedores'}` : stage === 'rewards' ? 'Selecione os produtos gratuitos' : stage === 'clients' ? 'Selecione os clientes' : 'Selecione as cidades'}</h3><p className="campaign-picker-intro">{stage === 'clients' ? 'Pesquise pelo código ou nome. A busca inclui clientes sem acesso à loja.' : 'Você pode buscar e selecionar todos os resultados de uma vez.'}</p><div className="campaign-picker-toolbar"><label className="coupon-search"><Search /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={stage === 'clients' ? 'Buscar cliente por código ou nome' : 'Buscar por nome ou código'} /></label><button className="picker-select-all" onClick={selectFiltered} disabled={!options.length}>{options.length && options.every((option) => selected.has(option.value)) ? 'Desmarcar resultados' : 'Selecionar todos os resultados'} <small>({options.length})</small></button></div><div className="campaign-selected">{[...selected].map((value) => <button key={value} onClick={() => toggle({ value, label: selectedNames[value] || value })}>{selectedNames[value] || value} <X size={13} /></button>)}</div><div className="campaign-options" ref={optionsRef}>{options.map((option) => <label key={option.value}><input type="checkbox" checked={selected.has(option.value)} onChange={() => toggle(option)} /><span><b>{option.label}</b><small>{option.detail}</small></span>{selected.has(option.value) && <Check size={16} />}</label>)}</div></>}
         {stage === 'rewards' && Boolean(editing.rewardItems?.length) && <div className="campaign-reward-quantities"><h4>Quantidade gratuita de cada produto</h4>{editing.rewardItems?.map((reward) => <label key={reward.code}><span>{selectedNames[String(reward.code)] || products.find((item) => item.code === reward.code)?.name || `Produto ${reward.code}`}</span><input type="number" min="1" max="100000" step="1" value={reward.quantity} onChange={(event) => update({ rewardItems: editing.rewardItems?.map((item) => item.code === reward.code ? { ...item, quantity: Number(event.target.value) } : item) })} /><small>unidades grátis</small></label>)}</div>}
         {stage === 'review' && <div className="campaign-review"><h3>Confira a campanha</h3><dl><div><dt>Campanha</dt><dd>{editing.name}</dd></div><div><dt>Regra</dt><dd>{labelForRule(editing)}</dd></div><div><dt>Participantes</dt><dd className="campaign-review-list">{editing.targetValues?.map((value) => <span key={value}>{labelFor('scope', String(value))}</span>)}</dd></div><div><dt>Mínimo</dt><dd>{editing.ruleType === 'buy_get' ? editing.buyQuantity : editing.thresholdQuantity} {editing.thresholdBasis === 'boxes' ? 'caixas completas' : 'unidades somadas'}</dd></div>{editing.ruleType === 'buy_get' && <><div><dt>Brindes</dt><dd className="campaign-review-list">{editing.rewardItems?.map((item) => <span key={item.code}>{item.quantity} un. de {labelFor('rewards', String(item.code))}</span>)}</dd></div><div><dt>Repetição</dt><dd>{editing.allowRepeat ? 'A cada X produtos comprados' : 'Uma vez por pedido'}</dd></div></>}<div><dt>Clientes</dt><dd className="campaign-review-list">{restrictClients ? editing.allowedCustomerIds?.map((value) => <span key={value}>{labelFor('clients', String(value))} · cód. {value}</span>) : 'Todos'}</dd></div><div><dt>Cidades</dt><dd className="campaign-review-list">{restrictCities ? editing.allowedCities?.map((value) => <span key={value}>{value}</span>) : 'Todas'}</dd></div><div><dt>Período</dt><dd>{editing.startsOn} a {editing.endsOn}</dd></div></dl></div>}
+        {stage === 'review' && <div className="campaign-review-products"><h3>Produtos participantes</h3>
+          <p>A partir de {editing.ruleType === 'buy_get' ? editing.buyQuantity : editing.thresholdQuantity} {editing.thresholdBasis === 'boxes' ? 'caixas' : 'unidades'} por pedido. {adjustedCustomerLimit != null && `Até ${limitLabel(adjustedCustomerLimit, editing.customerLimitBasis)} por cliente. `}{adjustedTotalLimit != null && `Até ${limitLabel(adjustedTotalLimit, editing.totalLimitBasis)} no total.`}</p>
+          {previewProducts.map((product) => {
+            const finalPrice = (price: number) => (Math.round((price * (1 - Number(editing.discountValue || 0) / 100) + Number.EPSILON) * 100) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+            return <div key={product.code} className="campaign-review-product"><strong>Cód. {product.code} · {product.name}</strong><span>{editing.ruleType === 'percent' ? product.minPrice == null ? `${editing.discountValue}% de desconto · preço indisponível` : product.minPrice === product.maxPrice ? `${editing.discountValue}% de desconto · ${finalPrice(product.minPrice)} por unidade` : `${editing.discountValue}% de desconto · preço final entre ${finalPrice(product.minPrice)} e ${finalPrice(product.maxPrice!)} por unidade` : editing.ruleType === 'fixed' ? `${Number(editing.discountValue || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} de desconto distribuído entre os itens do pedido` : 'Produto participante da condição de brinde'}</span><small>Mínimo de {editing.ruleType === 'buy_get' ? editing.buyQuantity : editing.thresholdQuantity} {editing.thresholdBasis === 'boxes' ? 'caixas' : 'unidades'} por pedido · caixa com {product.unitsPerBox} unidades. {adjustedCustomerLimit != null && `Limite de ${limitLabel(adjustedCustomerLimit, editing.customerLimitBasis)} por cliente. `}{adjustedTotalLimit != null && `Limite de ${limitLabel(adjustedTotalLimit, editing.totalLimitBasis)} no total.`}</small></div>
+          })}
+          {!previewProducts.length && <p>Carregando produtos e preços...</p>}
+        </div>}
         {error && <div className="staff-alert error">{error}</div>}
       </div><footer className="banner-modal-actions">{editing.id ? <button className="banner-delete-button" onClick={deleteCampaign} disabled={loading}><Trash2 /> Deletar campanha</button> : <span />}{stageIndex > 0 && <button className="secondary-button" onClick={() => { setError(''); setSearch(''); setStageIndex(stageIndex - 1) }}><ArrowLeft /> Voltar</button>}{stage === 'review' ? <button className="primary-button" onClick={save} disabled={loading}>{loading ? <LoaderCircle className="spin" /> : <Check />} Salvar campanha</button> : <button className="primary-button" onClick={nextStage}>Avançar <ArrowRight /></button>}</footer>
     </div></div>}
