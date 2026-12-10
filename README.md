@@ -65,6 +65,8 @@ O servidor Express aplica o schema, carrega o seed somente se a tabela de produt
 
 O Supabase é usado exclusivamente para autenticação; catálogo, clientes, pedidos e demais dados comerciais continuam no PostgreSQL do Railway. Configure no backend `SUPABASE_URL`, `SUPABASE_JWT_AUDIENCE` e `SUPABASE_SERVICE_ROLE_KEY`. No frontend, exponha somente `VITE_SUPABASE_URL` e `VITE_SUPABASE_PUBLISHABLE_KEY`.
 
+Para ativar o Google Analytics 4, configure `VITE_GA_MEASUREMENT_ID` com o ID do fluxo Web (`G-...`) no ambiente de build do Railway e publique novamente. Sem um ID válido, a tag e o aviso de consentimento ficam desativados. Com o ID, a tag só é carregada após o visitante aceitar cookies de análise; a preferência pode ser alterada no rodapé. Os eventos de e-commerce usam código de produto e ID interno do pedido, sem dados cadastrais do cliente.
+
 Cadastro, confirmação por OTP e recuperação de senha usam o SMTP configurado no Supabase. A credencial SMTP/Resend e a `SUPABASE_SERVICE_ROLE_KEY` nunca devem usar o prefixo `VITE_` nem ser enviadas ao navegador.
 
 O primeiro acesso começa pela escolha entre Pessoa Física e Pessoa Jurídica e pela consulta do CPF/CNPJ na API protegida. Quando o documento já existe no cadastro comercial, o sistema usa exclusivamente o e-mail oficial para enviar o link de criação da senha. Quando não existe, o cliente preenche uma proposta cadastral, confirma o e-mail por OTP e fica em análise. A equipe informa o CODCLI na aprovação; o backend confere se o código e o documento correspondem e então substitui os dados provisórios pelos dados oficiais. Cadastros aprovados têm seus dados e condições comerciais atualizados pela sincronização periódica.

@@ -1,4 +1,6 @@
 import { CalendarDays, Headset, LockKeyhole, MessageCircle, ShieldCheck, Truck } from 'lucide-react'
+import { analyticsAvailable } from './analytics'
+import { cookiePreferencesEvent } from './CookieConsent'
 
 const whatsappUrl = `https://wa.me/558532185888?text=${encodeURIComponent('Olá! Venho do e-Commerce da Ômega Distribuidora e preciso de atendimento!')}`
 
@@ -6,7 +8,7 @@ export default function PublicSiteFooter() {
   return <footer className="site-footer">
     <div className="container site-footer-main">
       <div className="site-footer-brand"><a href="/" aria-label="Voltar para a página inicial da Ômega Distribuidora"><img src="/assets/omega-logo-white.png" alt="Ômega Distribuidora" /></a><p>Distribuindo mais do que produtos:<br /><b>parcerias de sucesso.</b></p></div>
-      <nav className="site-footer-column" aria-label="Links institucionais"><h2><ShieldCheck size={17} /> Institucional</h2><a href="/sobre">Sobre a Ômega</a><a href="/parceiros">Nossos parceiros</a><a href="/privacidade">Política de Privacidade</a><a href="/termos-de-uso">Termos de Uso</a></nav>
+      <nav className="site-footer-column" aria-label="Links institucionais"><h2><ShieldCheck size={17} /> Institucional</h2><a href="/sobre">Sobre a Ômega</a><a href="/parceiros">Nossos parceiros</a><a href="/privacidade">Política de Privacidade</a><a href="/termos-de-uso">Termos de Uso</a>{analyticsAvailable && <button type="button" className="site-footer-cookie-link" onClick={() => window.dispatchEvent(new Event(cookiePreferencesEvent))}>Preferências de cookies</button>}</nav>
       <div className="site-footer-column site-footer-contact"><h2><Headset size={17} /> Atendimento</h2><span><CalendarDays size={15} /> Segunda a sexta, 8h às 17h</span><a className="site-footer-whatsapp" href={whatsappUrl} target="_blank" rel="noreferrer"><MessageCircle size={16} /> Falar no WhatsApp</a></div>
       <div className="site-footer-column site-footer-security"><h2><ShieldCheck size={17} /> Compra protegida</h2><span><LockKeyhole size={17} /> Ambiente seguro para seus pedidos.</span></div>
       <div className="site-footer-column site-footer-social"><h2>Siga a Ômega</h2><div className="site-footer-social-links">

@@ -30,7 +30,7 @@ export default function PrivacyPage() {
           <div>
             <h1>Política de Privacidade</h1>
             <p>Esta política explica, de forma simples, como utilizamos e protegemos os dados necessários para prestar nossos serviços.</p>
-            <small>Última atualização: 2 de dezembro de 2026</small>
+            <small>Última atualização: 10 de dezembro de 2026</small>
           </div>
         </div>
       </section>
@@ -90,7 +90,7 @@ export default function PrivacyPage() {
           <section id="cookies">
             <h2>7. Cookies e armazenamento no navegador</h2>
             <p>Utilizamos recursos necessários para manter sua sessão, lembrar preferências básicas e garantir o funcionamento seguro do e-commerce. O carrinho associado à sua conta é mantido para que você possa continuar sua compra em outro dispositivo.</p>
-            <p>Atualmente, não utilizamos cookies de publicidade ou para criar perfis de comportamento. Caso isso mude, esta política será atualizada e, quando necessário, solicitaremos sua escolha.</p>
+            <p>Se você permitir, usamos cookies de análise para entender quais páginas e produtos despertam interesse e como a loja é utilizada. Podemos compartilhar esses dados de navegação com o Google Analytics, sem enviar nome, documento, e-mail ou telefone. Você pode recusar essa análise ou mudar sua escolha em “Preferências de cookies”, no rodapé. Não utilizamos cookies de publicidade.</p>
           </section>
 
           <section id="direitos">

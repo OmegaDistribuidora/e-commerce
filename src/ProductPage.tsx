@@ -5,6 +5,7 @@ import {
   TableProperties,
 } from 'lucide-react'
 import { authenticatedFetch } from './api'
+import { trackCartChange, trackViewItem } from './analytics'
 import DepartmentDrawer from './DepartmentDrawer'
 import DepartmentNavMenu from './DepartmentNavMenu'
 import { campaignQuantitiesForCart, cartTotalValue, money, productPriceForQuantity, unitMoney } from './data'
@@ -69,6 +70,8 @@ export default function ProductPage({ code }: { code: number }) {
     }).catch(() => undefined)
   }, [])
 
+  useEffect(() => { if (product && !staffUser) trackViewItem(product) }, [product, staffUser])
+
   async function updateCart(nextQuantity: number) {
     if (!product || stockCheckRef.current) return false
     const multiple = Math.max(1, product.salesMultiple)
@@ -88,6 +91,7 @@ export default function ProductPage({ code }: { code: number }) {
       if (!response.ok) throw new Error(data?.message || 'Não foi possível atualizar o carrinho agora.')
       const cartResponse = await authenticatedFetch('/api/customer/cart')
       if (cartResponse.ok) setCart((await cartResponse.json()).items || [])
+      trackCartChange(product, nextQuantity - quantity)
       setQuantity(nextQuantity)
       setQuantityDraft(String(nextQuantity))
       return true

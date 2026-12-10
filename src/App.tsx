@@ -42,6 +42,7 @@ import PrivacyPage from "./PrivacyPage";
 import TermsPage from "./TermsPage";
 import { HeroSkeleton, Skeleton } from "./Skeleton";
 import { authenticatedFetch } from "./api";
+import { analyticsItem, trackBeginCheckout, trackCartChange, trackPurchase, trackViewCart } from './analytics';
 import {
   campaignQuantitiesForCart,
   money,
@@ -228,8 +229,18 @@ function StorePage({
   const productsRef = useRef<HTMLElement>(null);
   const heroTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const suppressHeroClickRef = useRef(false);
+  const viewedCartRef = useRef(false);
   const cartPreviewKey = cart.filter((item) => !item.isGift)
     .map((item) => `${item.id}:${item.quantity}`).sort().join(',');
+
+  useEffect(() => {
+    if (!cartOpen) { viewedCartRef.current = false; return; }
+    if (!viewedCartRef.current && !staffUser && cart.length) {
+      viewedCartRef.current = true;
+      trackViewCart(cart.filter((item) => !item.isGift).map((item) => analyticsItem(item, item.quantity)),
+        cart.reduce((sum, item) => sum + (item.unitPrice || 0) * item.quantity, 0));
+    }
+  }, [cartOpen, cart, staffUser]);
 
   useEffect(() => {
     if (!cartOpen || !customer?.canOrder || !cartPreviewKey) return;
@@ -734,6 +745,9 @@ function StorePage({
         );
       const cartResponse = await authenticatedFetch('/api/customer/cart');
       if (cartResponse.ok) setCart((await cartResponse.json()).items || []);
+      const previous = cart.find((item) => item.id === productId && !item.isGift);
+      const product = previous || products.find((item) => item.id === productId);
+      if (product) trackCartChange(product, quantity - (previous?.quantity || 0));
       return true;
     } catch (error) {
       setToast(
@@ -1009,6 +1023,8 @@ function StorePage({
       }
       const cartResponse = await authenticatedFetch('/api/customer/cart');
       if (cartResponse.ok) setCart((await cartResponse.json()).items || []);
+      const removed = cart.find((item) => item.id === id && !item.isGift);
+      if (removed) trackCartChange(removed, -removed.quantity);
       return true;
     } catch (error) {
       setToast(error instanceof Error ? error.message : "Não foi possível remover o item.");
@@ -1111,6 +1127,7 @@ function StorePage({
       setAppliedCouponCode("");
       setCartOpen(false);
       setCheckoutOpen(true);
+      trackBeginCheckout(cart.filter((item) => !item.isGift).map((item) => analyticsItem(item, item.quantity)), cartTotal);
       void requestQuote();
     } catch (error) {
       setOrderError(
@@ -1187,6 +1204,11 @@ function StorePage({
         }
         throw new Error(data.message);
       }
+      trackPurchase(Number(data.order.id), Number(data.order.total),
+        (quote?.items || []).map((line) => {
+          const product = cart.find((item) => item.id === line.productId);
+          return product ? analyticsItem(product, line.units, line.unitPrice) : null;
+        }).filter((item): item is NonNullable<typeof item> => item !== null), appliedCouponCode);
       setOrderNumber(data.order.number);
       removeReferral();
       setOrderBonusItems(Number(data.order.bonusItems || 0));

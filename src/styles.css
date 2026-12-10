@@ -307,6 +307,17 @@ img { display: block; max-width: 100%; }
 .site-footer-bottom { display: flex; justify-content: space-between; gap: 16px; margin-top: 19px; padding-top: 10px; border-top: 1px solid #19c9ec; color: #d3e5f8; font-size: 10px; line-height: 1.35; }
 .site-footer-bottom span:last-child { display: inline-flex; align-items: center; gap: 7px; }
 .site-footer-bottom svg { color: #19c9ec; }
+.site-footer-cookie-link { width: fit-content; padding: 0; border: 0; background: none; color: #eef5ff; font: inherit; text-align: left; cursor: pointer; }
+.site-footer-cookie-link:hover { text-decoration: underline; }
+.cookie-consent { position: fixed; z-index: 2000; inset: auto 20px 20px; max-width: 1120px; margin: auto; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 20px 24px; border: 1px solid #ccd9eb; border-radius: 16px; background: #fff; color: #092b63; box-shadow: 0 12px 45px #082c6850; }
+.cookie-consent strong { font-size: 18px; }
+.cookie-consent p { max-width: 700px; margin: 7px 0; line-height: 1.45; }
+.cookie-consent a { color: #0753a7; font-weight: 700; }
+.cookie-consent-actions { display: flex; gap: 10px; flex-shrink: 0; }
+.cookie-consent-actions button { min-height: 44px; padding: 9px 16px; border-radius: 8px; font: inherit; font-weight: 700; cursor: pointer; }
+.cookie-reject { border: 1px solid #b8cbe3; background: white; color: #0753a7; }
+.cookie-accept { border: 1px solid #ff7900; background: #ff7900; color: white; }
+@media (max-width: 700px) { .cookie-consent { inset: auto 10px 10px; display: block; padding: 17px; } .cookie-consent-actions { margin-top: 14px; } .cookie-consent-actions button { flex: 1; } }
 
 .account-privacy-note { margin: 16px auto 0; padding: 0 20px 24px; color: #64748b; font-size: 12px; line-height: 1.5; text-align: center; }
 .account-privacy-note a { color: #075dbb; font-weight: 750; text-decoration: none; }
