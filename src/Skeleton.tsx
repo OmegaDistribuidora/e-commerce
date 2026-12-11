@@ -4,6 +4,15 @@ export function Skeleton({ className = '' }: SkeletonProps) {
   return <span className={`skeleton ${className}`.trim()} aria-hidden="true" />
 }
 
+export function StaffContentSkeleton({ cards = false }: { cards?: boolean }) {
+  return <section className="staff-content-skeleton" aria-label="Carregando dados da gestão" aria-busy="true">
+    <div className="staff-skeleton-toolbar"><Skeleton /><Skeleton /></div>
+    <div className={cards ? "staff-skeleton-cards" : "staff-skeleton-rows"}>
+      {Array.from({ length: cards ? 6 : 5 }, (_, index) => <Skeleton key={index} />)}
+    </div>
+  </section>
+}
+
 export function HeroSkeleton() {
   return <section className="hero hero-skeleton" aria-label="Carregando destaques" aria-busy="true"><Skeleton className="hero-skeleton-fill" /></section>
 }

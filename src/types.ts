@@ -325,6 +325,6 @@ export type Order = {
   referral?: { sellerCode: number; sellerName: string } | null
   sellerCode?: number | null
   sellerReason?: string
-  customer: Pick<Customer, 'id' | 'legalName' | 'tradeName' | 'document' | 'email' | 'phone'>
+  customer: Pick<Customer, 'id' | 'externalId' | 'legalName' | 'tradeName' | 'document' | 'email' | 'phone'>
   items: OrderItem[]
 }

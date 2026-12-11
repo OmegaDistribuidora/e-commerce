@@ -780,7 +780,7 @@ async function listOrders(whereClause = '', params = [], { limit = null } = {}) 
             o.cancelled_at, o.cancelled_by, o.sale_type, o.parent_order_id, po.winthor_order_number AS parent_winthor_order_number,
             o.winthor_send_status, o.winthor_send_error, o.winthor_retry_at,
             o.referral_seller_code, o.referral_seller_name, o.winthor_seller_code, o.winthor_seller_reason,
-            c.id AS customer_id, c.legal_name, c.trade_name, c.document, c.email, c.phone,
+            c.id AS customer_id, c.external_id AS customer_external_id, c.legal_name, c.trade_name, c.document, c.email, c.phone,
             su.name AS winthor_entered_by_name,
             oc.code AS coupon_code,oc.description AS coupon_description,oc.discount_amount AS coupon_discount_amount
      FROM orders o
@@ -858,7 +858,7 @@ async function listOrders(whereClause = '', params = [], { limit = null } = {}) 
         : ['analysis', 'released'].includes(order.status)
           && (!order.winthor_status_code || ['B', 'L'].includes(String(order.winthor_status_code).trim().toUpperCase()))),
     customer: {
-      id: Number(order.customer_id), legalName: order.legal_name, tradeName: order.trade_name,
+      id: Number(order.customer_id), externalId: order.customer_external_id == null ? null : Number(order.customer_external_id), legalName: order.legal_name, tradeName: order.trade_name,
       document: order.document, email: order.email, phone: order.phone,
     },
     items: itemRows.filter((item) => Number(item.order_id) === Number(order.id)).map((item) => ({

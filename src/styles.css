@@ -635,7 +635,7 @@ img { display: block; max-width: 100%; }
 .winthor-order-box button { min-height: 37px; padding: 0 11px; border: 0; border-radius: 7px; background: var(--blue); color: #fff; display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 800; }
 .winthor-order-box button svg { width: 15px; }
 .order-lines { padding: 8px 20px 18px; }
-.order-lines > div { padding: 11px 0; border-bottom: 1px solid #edf1f6; display: grid; grid-template-columns: 1fr 180px 120px; gap: 15px; font-size: 12px; }
+.order-lines > div { padding: 11px 0; border-bottom: 1px solid #edf1f6; display: grid; grid-template-columns: minmax(0, 1fr) 115px 160px 180px; align-items: center; gap: 15px; font-size: 12px; }
 .order-lines > div strong { text-align: right; color: var(--navy); }
 .order-product { min-width: 0; display: flex !important; grid-template-columns: none !important; align-items: center; gap: 10px !important; }
 .order-product > span:last-child { min-width: 0; display: grid; gap: 3px; }
@@ -1834,6 +1834,16 @@ img { display: block; max-width: 100%; }
 .staff-breadcrumb strong { color: #33465f; font-weight: 650; }
 .staff-page-header h1 { margin: 0; color: #0b1f3f; font-size: clamp(26px, 2.6vw, 32px); letter-spacing: -.03em; line-height: 1.15; }
 .staff-main .staff-alert { margin: 0; }
+.staff-content-skeleton { min-height: 380px; padding: 22px 24px; border: 1px solid #e3e9f2; border-radius: 16px; background: #fff; }
+.staff-skeleton-toolbar { display: flex; gap: 14px; margin-bottom: 24px; }
+.staff-skeleton-toolbar .skeleton:first-child { width: min(440px, 65%); height: 42px; }
+.staff-skeleton-toolbar .skeleton:last-child { width: 150px; height: 42px; }
+.staff-skeleton-rows { display: grid; gap: 14px; }
+.staff-skeleton-rows .skeleton { height: 66px; }
+.staff-skeleton-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.staff-skeleton-cards .skeleton { height: 164px; }
+@media (max-width: 760px) { .staff-skeleton-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .staff-skeleton-cards { grid-template-columns: 1fr; } }
 
 /* Painel branco padrão */
 .staff-panel,

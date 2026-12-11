@@ -3,6 +3,7 @@ import { ChevronRight, LoaderCircle, RefreshCw } from "lucide-react";
 import { authenticatedFetch } from "./api";
 import { formatBrasiliaDateTime, money } from "./data";
 import { orderStatusLabel } from "./orderStatus";
+import { StaffContentSkeleton } from "./Skeleton";
 import type { Order } from "./types";
 
 type ReferralSeller = { code: number; name: string; total: number; orders: number; lastOrderAt: string | null };
@@ -89,7 +90,7 @@ export default function ReferralManager() {
       </div>
       {error && <div className="staff-alert error">{error}</div>}
       {loading ? (
-        <div className="staff-empty compact"><LoaderCircle className="spin" /> Carregando indicações...</div>
+        <StaffContentSkeleton />
       ) : !sellers.length ? (
         <div className="staff-empty compact">Nenhuma venda com código de indicação neste período.</div>
       ) : (

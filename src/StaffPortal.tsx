@@ -45,7 +45,7 @@ import { formatCatalogName } from "./catalog";
 import OrderProgress from "./OrderProgress";
 import { formatDeliveryDate, orderStatusLabel, orderStatusLabels } from "./orderStatus";
 import { supabase } from "./supabase";
-import { PageSkeleton } from "./Skeleton";
+import { PageSkeleton, StaffContentSkeleton } from "./Skeleton";
 import type {
   Banner,
   CatalogCategory,
@@ -189,10 +189,17 @@ function abandonedDays(value: string) {
   return Math.max(1, Math.floor(elapsed / 86_400_000));
 }
 
+function titleCaseName(value: string) {
+  return value.toLocaleLowerCase("pt-BR").replace(/(^|[^\p{L}])(\p{L})/gu, (_, separator: string, letter: string) =>
+    separator + letter.toLocaleUpperCase("pt-BR"),
+  );
+}
+
 export default function StaffPortal() {
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [user, setUser] = useState<StaffUser | null>(null);
   const [ready, setReady] = useState(false);
+  const [initialDataLoading, setInitialDataLoading] = useState(true);
   const [tab, setTab] = useState<Tab>("orders");
   const [orders, setOrders] = useState<Order[]>([]);
   const [abandonedCarts, setAbandonedCarts] = useState<AbandonedCart[]>([]);
@@ -264,7 +271,8 @@ export default function StaffPortal() {
     if (!user) return;
     if (user.role === "TELEVENDAS") {
       loadAbandonedCarts()
-        .catch((requestError) => setError(requestError.message));
+        .catch((requestError) => setError(requestError.message))
+        .finally(() => setInitialDataLoading(false));
       return;
     }
     if (user.role === "COBRANCA") {
@@ -275,7 +283,8 @@ export default function StaffPortal() {
         api<{ customers: Customer[] }>(
           "/api/staff/customers?status=approved&recent=5",
         ).then((data) => setApprovedCustomers(data.customers)),
-      ]).catch((requestError) => setError(requestError.message));
+      ]).catch((requestError) => setError(requestError.message))
+        .finally(() => setInitialDataLoading(false));
       return;
     }
     const requests: Promise<unknown>[] = [
@@ -320,9 +329,12 @@ export default function StaffPortal() {
       );
     if (user.role === "ADMIN")
       requests.push(loadAbandonedCarts());
-    Promise.all(requests).catch((requestError) =>
-      setError(requestError.message),
-    );
+    Promise.allSettled(requests)
+      .then((results) => {
+        const failed = results.find((result) => result.status === "rejected");
+        if (failed?.status === "rejected") setError(failed.reason instanceof Error ? failed.reason.message : "Não foi possível carregar alguns dados da gestão.");
+      })
+      .finally(() => setInitialDataLoading(false));
   }, [user]);
 
   useEffect(() => {
@@ -416,6 +428,7 @@ export default function StaffPortal() {
               ? "customers"
               : "orders",
       );
+      setInitialDataLoading(true);
       setUser(data.user);
     } catch (requestError) {
       setError(
@@ -1143,6 +1156,7 @@ export default function StaffPortal() {
           <h1>{staffTabTitles[tab]}</h1>
         </header>
         {error && <div className="staff-alert error">{error}</div>}
+        {initialDataLoading ? <StaffContentSkeleton cards={["campaigns", "coupons", "featured", "banners", "photos"].includes(tab)} /> : <>
         {tab === "orders" && (
           <section className="staff-panel staff-orders">
             <div className="staff-toolbar">
@@ -1296,8 +1310,8 @@ export default function StaffPortal() {
                     </div>
                     <div>
                       <span className="eyebrow">AGUARDANDO VALIDAÇÃO</span>
-                      <h2>{customer.tradeName || customer.legalName}</h2>
-                      <p>{customer.legalName}</p>
+                      <h2>{titleCaseName(customer.tradeName || customer.legalName)}</h2>
+                      <p>{titleCaseName(customer.legalName)}</p>
                     </div>
                     <span className="pending-date">
                       Cadastrado em
@@ -1806,6 +1820,7 @@ export default function StaffPortal() {
             </form>
           </section>
         )}
+        </>}
       </main>
       {customerLinkDialog && (
         <div className="overlay modal-overlay customer-link-overlay" role="dialog" aria-modal="true" aria-labelledby="customer-link-title">
@@ -2028,6 +2043,7 @@ function StaffOrderCard({
           {order.customer.email}
           <br />
           {formatPhone(order.customer.phone)}
+          {order.customer.externalId != null && <><br />CODCLI {order.customer.externalId}</>}
         </p>
         <p>
           <b>Pagamento</b>
@@ -2167,7 +2183,8 @@ function StaffOrderCard({
             <span>
               {item.units} {item.units === 1 ? "unidade" : "unidades"}
             </span>
-            <strong>{money.format(item.lineTotal)}</strong>
+            <span>Unitário: {money.format(item.unitPrice)}</span>
+            <strong>Subtotal: {money.format(item.lineTotal)}</strong>
           </div>
         ))}
       </div>
