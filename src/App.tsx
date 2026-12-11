@@ -112,6 +112,7 @@ function App() {
         parameters.get("modo") === "mais-vendidos" ? "bestsellers" : "featured"
       }
       initialCampaignCode={Number(parameters.get("campanha")) || 0}
+      initialCashbackAward={Number(parameters.get("cashback")) || 0}
       initialBannerId={Number(parameters.get("banner")) || 0}
     />
   );
@@ -128,6 +129,7 @@ function StorePage({
   initialCartOpen,
   initialMode,
   initialCampaignCode,
+  initialCashbackAward,
   initialBannerId,
 }: {
   initialSupplierIds: number[];
@@ -140,6 +142,7 @@ function StorePage({
   initialCartOpen: boolean;
   initialMode: "featured" | "bestsellers";
   initialCampaignCode: number;
+  initialCashbackAward: number;
   initialBannerId: number;
 }) {
   const [products, setProducts] = useState<Product[]>([]);
@@ -173,7 +176,7 @@ function StorePage({
     destinationSupplierIds.length > 0 ||
     destinationSectionCodes.length > 0 ||
     destinationProductCodes.length > 0 ||
-    campaignCode > 0;
+    campaignCode > 0 || initialCashbackAward > 0;
   const [departmentFilter, setDepartmentFilter] = useState(initialDepartment);
   const [sectionFilter, setSectionFilter] = useState(initialSection);
   const [departments, setDepartments] = useState<CatalogDepartment[]>([]);
@@ -198,6 +201,7 @@ function StorePage({
   const [commercialConditions, setCommercialConditions] =
     useState<CommercialConditions | null>(null);
   const [quote, setQuote] = useState<OrderQuote | null>(null);
+  const [useCashback, setUseCashback] = useState(false);
   const [cartPreview, setCartPreview] = useState<{ customerId: number; key: string; quote: OrderQuote } | null>(null);
   // Menor pedido minimo entre os planos do cliente (cada plano do WinThor tem o seu).
   const [cartMinimumOrder, setCartMinimumOrder] = useState(200);
@@ -214,6 +218,7 @@ function StorePage({
   const [loadingConditions, setLoadingConditions] = useState(false);
   const [orderNumber, setOrderNumber] = useState("");
   const [orderBonusItems, setOrderBonusItems] = useState(0);
+  const [orderCashback, setOrderCashback] = useState<{ spent: number; earning: number } | null>(null);
   const [slides, setSlides] = useState<Banner[]>([]);
   const [loadingBanners, setLoadingBanners] = useState(true);
   const [loadingNavigation, setLoadingNavigation] = useState(true);
@@ -321,7 +326,7 @@ function StorePage({
     const controller = new AbortController();
     setLoadingProducts(true);
     authenticatedFetch(
-      `/api/products?limit=5000&sort=${catalogMode}${campaignCode > 0 ? `&campaign=${campaignCode}` : ""}`,
+      `/api/products?limit=5000&sort=${catalogMode}${campaignCode > 0 ? `&campaign=${campaignCode}` : ""}${initialCashbackAward > 0 ? `&cashback=${initialCashbackAward}` : ""}`,
       { signal: controller.signal },
     )
       .then(async (response) => {
@@ -338,7 +343,7 @@ function StorePage({
       })
       .finally(() => setLoadingProducts(false));
     return () => controller.abort();
-  }, [authReady, catalogMode, customer?.id, campaignCode]);
+  }, [authReady, catalogMode, customer?.id, campaignCode, initialCashbackAward]);
 
   useEffect(() => {
     if (!authReady) return;
@@ -725,7 +730,8 @@ function StorePage({
     0,
   );
   const minimumOrder = cartMinimumOrder;
-  const checkoutTotal = quote?.total ?? cartTotal;
+  const cashbackToUse = useCashback ? Number(quote?.cashback?.maximum || 0) : 0;
+  const checkoutTotal = Math.max(0, (quote?.total ?? cartTotal) - cashbackToUse);
   const minimumRemaining = Math.max(0, minimumOrder - cartTotal);
   const minimumProgress = Math.min(100, (cartTotal / minimumOrder) * 100);
 
@@ -1077,6 +1083,7 @@ function StorePage({
       const data: OrderQuote = await response.json();
       if (!response.ok) throw new Error((data as unknown as { message: string }).message);
       setQuote(data);
+      if (!data.cashback?.maximum) setUseCashback(false);
       setAppliedCouponCode(couponCode);
       const planMinimum = Number(data.paymentPlan.minOrder ?? minimumOrder);
       if (data.subtotal < planMinimum)
@@ -1124,6 +1131,7 @@ function StorePage({
       if (Number.isFinite(Number(data.minimumOrder)))
         setCartMinimumOrder(Number(data.minimumOrder));
       setQuote(null);
+      setUseCashback(false);
       setCouponDraft("");
       setAppliedCouponCode("");
       setCartOpen(false);
@@ -1189,6 +1197,9 @@ function StorePage({
           couponCode: appliedCouponCode,
           referralCode: referral?.code || referralDraft.trim(),
           expectedCampaignCodes: [...new Set((quote?.items || []).map((item) => Number(item.campaignCode)).filter((code) => code > 0))],
+          cashbackAmount: cashbackToUse,
+          expectedCashbackEarning: cashbackToUse > 0 ? 0 : Number(quote?.cashback?.earning || 0),
+          expectedCashbackCampaigns: cashbackToUse > 0 ? [] : (quote?.cashback?.conditions || []).map((item) => ({ campaignId: item.campaignId, version: item.version })),
           notes: form.get("notes"),
           items: cart.filter((item) => !item.isGift).map((item) => ({
             productId: item.id,
@@ -1211,6 +1222,7 @@ function StorePage({
           return product ? analyticsItem(product, line.units, line.unitPrice) : null;
         }).filter((item): item is NonNullable<typeof item> => item !== null), appliedCouponCode);
       setOrderNumber(data.order.number);
+      setOrderCashback(data.order.cashback || null);
       removeReferral();
       setOrderBonusItems(Number(data.order.bonusItems || 0));
       setCart([]);
@@ -1678,7 +1690,7 @@ function StorePage({
           <div className="section-heading">
             <div>
               <h1>
-                {campaignCode > 0
+                {initialCashbackAward > 0 ? 'Produtos para usar seu cashback' : campaignCode > 0
                   ? activeCampaign?.code === campaignCode ? activeCampaign.name || "Campanha" : "Campanha"
                   : isBannerDestination
                     ? bannerPageTitle || (selectedSection
@@ -2170,6 +2182,7 @@ function StorePage({
                     <span>Subtotal estimado</span>
                     <strong>{money.format(cartTotal)}</strong>
                   </div>
+                  {activeCartPreview?.cashback && <div className="cart-cashback-summary"><span>Cashback para usar na loja</span><strong>{money.format(activeCartPreview.cashback.available)} disponíveis</strong><small>Neste pedido, você pode usar até {money.format(activeCartPreview.cashback.maximum)}{activeCartPreview.cashback.earning > 0 ? ` ou ganhar cerca de ${money.format(activeCartPreview.cashback.earning)}.` : '.'}</small></div>}
                   <div
                     className={`cart-minimum ${minimumRemaining === 0 ? "complete" : ""}`}
                   >
@@ -2310,6 +2323,8 @@ function StorePage({
                 </label>
                 {quote?.coupon && <p><BadgePercent size={17} /><span><strong>{quote.coupon.code}</strong> · {quote.coupon.description}</span><b>- {money.format(quote.coupon.discountAmount)}</b><button type="button" onClick={() => { setCouponDraft(""); void requestQuote(quote.paymentPlan.code, "") }} aria-label="Remover cupom"><X size={15} /></button></p>}
               </div>
+              {quote?.cashback && <div className="checkout-cashback"><strong>Cashback para usar na loja</strong><div><span>Saldo disponível</span><b>{money.format(quote.cashback.available)}</b></div><div><span>Máximo neste pedido</span><b>{money.format(quote.cashback.maximum)}</b></div><label><input type="checkbox" checked={useCashback} disabled={!quote.cashback.maximum || quoting} onChange={(event) => setUseCashback(event.target.checked)} /> Usar {money.format(quote.cashback.maximum)} de cashback</label>{useCashback ? <p>Você usará {money.format(cashbackToUse)} de crédito e este pedido não gerará novo cashback.</p> : quote.cashback.earning > 0 ? <p>Você pode ganhar cerca de {money.format(quote.cashback.earning)}. O valor será confirmado após o faturamento e liberado conforme o prazo da oferta.</p> : null}</div>}
+              {!useCashback && quote?.cashback?.conditions?.length ? <div className="checkout-cashback-conditions"><strong>Condições do cashback deste pedido</strong>{quote.cashback.conditions.map((condition, index) => <p key={index}><b>{condition.title}:</b> liberação {condition.delayDays} dias após o faturamento; validade de {condition.validityDays} dias após a liberação. Uso em {condition.spendScope === 'all' ? 'toda a loja' : 'produtos participantes'}, até {condition.maxRedeemPercent}% de um pedido{condition.maxRedeemAmount ? ` e ${money.format(condition.maxRedeemAmount)}` : ''}{condition.minRedeemOrder ? `, a partir de ${money.format(condition.minRedeemOrder)} em compras` : ''}.</p>)}</div> : null}
               <div className="checkout-coupon checkout-referral">
                 <label>
                   Código de indicação
@@ -2388,6 +2403,7 @@ function StorePage({
               {orderError && <span className="field-error">{orderError}</span>}
               <div className="checkout-total">
                 {quote?.coupon && <small>Subtotal {money.format(quote.subtotal)} · desconto {money.format(quote.coupon.discountAmount)}</small>}
+                {cashbackToUse > 0 && <small>Cashback utilizado: - {money.format(cashbackToUse)}</small>}
                 <span>Total no plano escolhido</span>
                 <strong>
                   {quoting ? (
@@ -2475,6 +2491,8 @@ function StorePage({
               Seu pedido <strong>{orderNumber}</strong> foi recebido. Nossa
               equipe comercial vai conferir e dar andamento.
             </p>
+            {Boolean(orderCashback?.spent) && <p className="order-cashback-note">Você usou {money.format(orderCashback?.spent || 0)} de cashback neste pedido.</p>}
+            {Boolean(orderCashback?.earning) && <p className="order-cashback-note">Você pode ganhar {money.format(orderCashback?.earning || 0)} de cashback para usar na loja. O valor ficará pendente até a confirmação do faturamento e o prazo da oferta.</p>}
             {orderBonusItems > 0 && (
               <p className="order-bonus-note">
                 Seus itens grátis foram registrados em um pedido de
@@ -2600,6 +2618,7 @@ function ProductCard({
   const nextOffer = [...(product.campaignOffers || [])].sort(
     (a, b) => b.discountPercent - a.discountPercent,
   )[0];
+  const cashbackOffer = product.cashbackOffers?.[0];
   const staffPriceLabel = product.staffPriceRange
     ? product.staffPriceRange.min === product.staffPriceRange.max
       ? unitMoney.format(product.staffPriceRange.min)
@@ -2650,6 +2669,7 @@ function ProductCard({
             {nextOffer.minQuantity} un.
           </span>
         )}
+        {cashbackOffer && !staff && <span className="product-cashback-offer">Ganhe {cashbackOffer.minimumQuantity > 1 ? 'até ' : ''}{cashbackOffer.earnType === 'percent' ? `${cashbackOffer.earnValue}%` : money.format(cashbackOffer.earnValue)} em cashback{cashbackOffer.earnType === 'per_box' ? ' por caixa' : cashbackOffer.earnType === 'per_unit' ? ' por unidade' : ''}{cashbackOffer.minimumQuantity > 1 ? ` · a partir de ${cashbackOffer.minimumQuantity} un.` : ''}</span>}
         {authenticated && product.unitPrice !== null && (
           <div className="price-row unit-price-row">
             <div>

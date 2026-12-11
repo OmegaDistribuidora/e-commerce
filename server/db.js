@@ -53,6 +53,7 @@ export const sourcePool = process.env.SOURCE_DATABASE_URL
 export async function initializeDatabase() {
   const schema = await readFile(schemaUrl, 'utf8')
   await pool.query(schema)
+  await pool.query('ALTER TABLE cashback_campaigns ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1')
   if (process.env.DATABASE_URL) {
     const limit = await pool.query(`
       SELECT pg_get_constraintdef(oid) AS definition

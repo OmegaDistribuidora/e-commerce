@@ -101,6 +101,9 @@ export const orderSchema = z.object({
   couponCode: z.string().trim().toUpperCase().max(40).optional().default(''),
   referralCode: z.string().trim().toUpperCase().max(20).optional().default(''),
   expectedCampaignCodes: z.array(z.coerce.number().int().positive()).max(200).default([]),
+  cashbackAmount: z.coerce.number().nonnegative().max(999999999).default(0),
+  expectedCashbackEarning: z.coerce.number().nonnegative().max(999999999).default(0),
+  expectedCashbackCampaigns: z.array(z.object({ campaignId: z.coerce.number().int().positive(), version: z.coerce.number().int().positive() })).max(100).default([]),
   items: z.array(z.object({
     productId: z.coerce.number().int().positive(),
     quantity: z.coerce.number().int().positive().max(100000),

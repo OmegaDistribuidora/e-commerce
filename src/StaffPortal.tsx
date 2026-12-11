@@ -3,6 +3,7 @@ import PhotoManager from "./PhotoManager";
 import InstitutionalEditor from "./InstitutionalEditor";
 import CouponManager from "./CouponManager";
 import CampaignManager from "./CampaignManager";
+import CashbackManager from "./CashbackManager";
 import FeaturedProductsManager from "./FeaturedProductsManager";
 import ReferralManager from "./ReferralManager";
 import { ImageOff } from "lucide-react";
@@ -64,6 +65,7 @@ type Tab =
   | "abandoned"
   | "customers"
   | "campaigns"
+  | "cashback"
   | "coupons"
   | "banners"
   | "photos"
@@ -1611,6 +1613,7 @@ export default function StaffPortal() {
           </section>
         )}
         {tab === "campaigns" && <CampaignManager campaigns={campaigns} onChange={setCampaigns} products={catalogProducts} suppliers={suppliers} departments={catalogDepartments} />}
+        {tab === "cashback" && user.role !== "MARKETING" && <CashbackManager products={catalogProducts} suppliers={suppliers} departments={catalogDepartments} />}
         {tab === "featured" && <FeaturedProductsManager products={catalogProducts} />}
         {tab === "coupons" && user.role !== "MARKETING" && (
           <CouponManager products={catalogProducts} suppliers={suppliers} departments={catalogDepartments} />
@@ -1919,6 +1922,7 @@ const staffNavGroups: {
     items: [
       { tab: "coupons", label: "Cupons", icon: BadgePercent, roles: ["ADMIN", "COMERCIAL"] },
       { tab: "campaigns", label: "Clube de Ofertas", icon: Tag, roles: ["ADMIN", "COMERCIAL", "MARKETING"] },
+      { tab: "cashback", label: "Cashback", icon: BadgePercent, roles: ["ADMIN", "COMERCIAL"] },
       { tab: "referrals", label: "Indicação", icon: Handshake, roles: ["ADMIN", "COMERCIAL"] },
     ],
   },
@@ -1945,6 +1949,7 @@ const staffTabTitles: Record<Tab, string> = {
   abandoned: "Carrinhos abandonados",
   customers: "Clientes",
   campaigns: "Clube de Ofertas",
+  cashback: "Cashback",
   coupons: "Cupons de desconto",
   categories: "Categorias de produtos",
   photos: "Fotos do catálogo",
@@ -2189,6 +2194,8 @@ function StaffOrderCard({
         ))}
       </div>
       {order.coupon && <p className="order-coupon-summary"><BadgePercent size={17} /><span>Cupom <strong>{order.coupon.code}</strong> · {order.coupon.description}</span><b>- {money.format(order.coupon.discountAmount)}</b></p>}
+      {Boolean(order.cashbackUsed) && <p className="order-cashback-note">Cashback usado: {money.format(order.cashbackUsed || 0)}</p>}
+      {Boolean(order.cashbackEarned) && <p className="order-cashback-note">Cashback previsto ou confirmado: {money.format(order.cashbackEarned || 0)}</p>}
       </div>
     </details>
   );

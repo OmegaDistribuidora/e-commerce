@@ -42,6 +42,7 @@ export type Product = {
     }>
   }
   campaignOffers?: CampaignOffer[]
+  cashbackOffers?: Array<{ campaignId: number; title: string; earnType: 'percent' | 'per_order' | 'per_unit' | 'per_box'; earnValue: number; minimumQuantity: number; minimumScope: 'eligible' | 'cart'; delayDays: number; validityDays: number; spendScope: string; maxRedeemPercent: number; excludeClubDiscount: boolean; excludeCoupon: boolean; capPerOrder: number | null }>
   stocks?: Array<{
     branch: 1 | 3
     totalUnits: number | null
@@ -60,6 +61,10 @@ export type OrderQuote = {
   total: number
   subtotal: number
   coupon: null | { code: string; description: string; discountType: 'fixed' | 'percent'; discountValue: number; eligibleSubtotal: number; discountAmount: number }
+  cashback?: { available: number; maximum: number; earning: number; conditions: Array<{
+    campaignId: number; version: number; title: string; delayDays: number; validityDays: number; spendScope: string;
+    maxRedeemPercent: number; maxRedeemAmount: number | null; minRedeemOrder: number
+  }> }
   planTotals: Array<{ code: string; label: string; minOrder?: number; subtotal?: number | null; total: number | null }>
 }
 
@@ -315,6 +320,10 @@ export type Order = {
   sendRetryAt?: string | null
   total: number
   coupon?: null | { code: string; description: string; discountAmount: number }
+  cashbackEarned?: number
+  cashbackAdjusted?: number
+  cashbackPending?: boolean
+  cashbackUsed?: number
   notes: string
   createdAt: string
   updatedAt: string

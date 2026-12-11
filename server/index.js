@@ -10,6 +10,7 @@ import { campaignAllowed, campaignDiscounts, campaignGiftQuantities, normalizedC
 import { campaignUsage, campaignLimitExceeded, campaignHasCapacity, campaignMeasure, campaignRemaining, releaseCampaignUsage } from './campaign-limits.js'
 import { registerCampaignRoutes } from './campaign-routes.js'
 import { registerOrderReportRoute } from './order-report.js'
+import { cashbackOffersForProducts, cashbackQuote, reconcileCashback, registerCashbackRoutes, releaseCashbackOnCancel, reserveCashbackCheckout } from './cashback.js'
 import { captureReferralForCheckout, resolvePendingOrderReferral } from './referral-pending.js'
 import { purchaseMultiple } from './purchase-multiple.js'
 import { isForwardStage, queueOrderStage, startOrderEmailWorker } from './order-email.js'
@@ -28,6 +29,23 @@ const stockMaxAgeMs = Math.max(2, Number(process.env.STOCK_MAX_AGE_MINUTES) || 5
 const STAFF_SESSION_IDLE_HOURS = 2
 const STAFF_SESSION_MAX_HOURS = 12
 const customerOrderStatuses = new Set(['analysis', 'released', 'sent', 'delivered', 'cancelled'])
+let cachedCashbackDiscountLimit = null
+async function cashbackDiscountLimit({ fresh = false } = {}) {
+  if (!fresh && cachedCashbackDiscountLimit?.expires > Date.now()) return cachedCashbackDiscountLimit.value
+  const config = omegaApiConfig()
+  const key = String(process.env.OMEGA_ORDER_API_KEY || '').trim()
+  if (!config || key.length < 32) return null
+  try {
+    const result = await fetch(`${config.url}/v1/winthor/pedidos/limites`, {
+      method: 'POST', headers: { 'X-Order-API-Key': key }, signal: AbortSignal.timeout(5000),
+    })
+    if (!result.ok) return null
+    const value = Number((await result.json()).maxDiscountPercent)
+    if (!Number.isFinite(value) || value < 0 || value > 100) return null
+    cachedCashbackDiscountLimit = { value, expires: Date.now() + 60000 }
+    return value
+  } catch { return null }
+}
 
 class RequestError extends Error {
   constructor(message, status = 400, code = undefined) {
@@ -733,6 +751,7 @@ async function refreshStaleOrderStatuses(orders) {
         )
         if (winthorStatus.status === 'cancelled' && previousStatus !== 'cancelled') {
           await releaseCampaignUsage(statusClient, order.id)
+          await releaseCashbackOnCancel(statusClient, order.id)
           await queueOrderStage(statusClient, order.id, 'cancelled')
         }
         else if (isForwardStage(previousStatus, winthorStatus.status)) await queueOrderStage(statusClient, order.id, winthorStatus.status)
@@ -782,7 +801,11 @@ async function listOrders(whereClause = '', params = [], { limit = null } = {}) 
             o.referral_seller_code, o.referral_seller_name, o.winthor_seller_code, o.winthor_seller_reason,
             c.id AS customer_id, c.external_id AS customer_external_id, c.legal_name, c.trade_name, c.document, c.email, c.phone,
             su.name AS winthor_entered_by_name,
-            oc.code AS coupon_code,oc.description AS coupon_description,oc.discount_amount AS coupon_discount_amount
+            oc.code AS coupon_code,oc.description AS coupon_description,oc.discount_amount AS coupon_discount_amount,
+            (SELECT COALESCE(SUM(a.planned_amount-a.reversed_amount),0) FROM cashback_awards a WHERE a.order_id=o.id AND a.status<>'cancelled') AS cashback_earned,
+            (SELECT COALESCE(SUM(a.reversed_amount),0) FROM cashback_awards a WHERE a.order_id=o.id AND a.invoice_at IS NOT NULL) AS cashback_adjusted,
+            EXISTS(SELECT 1 FROM cashback_awards a WHERE a.order_id=o.id AND a.status='pending') AS cashback_pending,
+            (SELECT COALESCE(SUM(r.amount),0) FROM cashback_redemptions r WHERE r.order_id=o.id AND r.status<>'released') AS cashback_used
      FROM orders o
      JOIN customers c ON c.id = o.customer_id
      LEFT JOIN staff_users su ON su.id = o.winthor_entered_by_staff_user_id
@@ -836,6 +859,10 @@ async function listOrders(whereClause = '', params = [], { limit = null } = {}) 
     chargingLabel: order.charging_label || '',
     total: Number(order.total),
     coupon: order.coupon_code ? { code: order.coupon_code, description: order.coupon_description, discountAmount: Number(order.coupon_discount_amount) } : null,
+    cashbackEarned: Number(order.cashback_earned || 0),
+    cashbackAdjusted: Number(order.cashback_adjusted || 0),
+    cashbackPending: Boolean(order.cashback_pending),
+    cashbackUsed: Number(order.cashback_used || 0),
     notes: order.notes || '',
     createdAt: order.created_at,
     updatedAt: order.updated_at,
@@ -1190,7 +1217,7 @@ async function priceCartItems(database, pricing, plan, items, customerExternalId
   const productIds = [...new Set(items.map((item) => item.productId))]
   const placeholders = productIds.map((_, index) => `$${index + 4}`).join(',')
   const result = await database.query(
-    `SELECT p.id, p.external_id, p.supplier_id, p.section_code, p.name, p.units_per_box, p.sales_multiple, p.sales_multiple_branch_1, p.sales_multiple_branch_3,
+    `SELECT p.id, p.external_id, p.supplier_id, p.department_code, p.section_code, p.name, p.units_per_box, p.sales_multiple, p.sales_multiple_branch_1, p.sales_multiple_branch_3,
             CASE WHEN rp.${priceColumn(plan.priceTable)} > 0 THEN rp.${priceColumn(plan.priceTable)} END AS price,
             (SELECT pta.increase_percent FROM product_tax_adjustments pta
               WHERE pta.product_id=p.id AND pta.branch=$2 AND pta.destination_state=$3) AS tax_increase_percent
@@ -1553,6 +1580,7 @@ async function markOrderCancelled(orderId, cancelledBy) {
     )
     if (result.rows.length) {
       await releaseCampaignUsage(client, orderId)
+      await releaseCashbackOnCancel(client, orderId)
       if (Number(result.rows[0].sale_type) !== 5) await queueOrderStage(client, orderId, 'cancelled')
     }
     await client.query('COMMIT')
@@ -2856,6 +2884,10 @@ app.post('/api/customer/quote', couponLimiter, async (request, response, next) =
       markInvalidCoupon(response, selected.error)
       return response.status(selected.error.status).json({ message: selected.error.message })
     }
+    const cashback = await cashbackQuote(pool, {
+      lines: selected.lines, customer: request.customer, isNetwork: pricing.isNetworkCustomer,
+      coupon: selected.coupon, total: selected.total, maxDiscountPercent: await cashbackDiscountLimit(),
+    })
     return response.json({
       paymentPlan: { code: selected.plan.code, label: selected.plan.label, minOrder: selected.plan.minOrder },
       items: selected.lines.map((line) => ({
@@ -2866,6 +2898,7 @@ app.post('/api/customer/quote', couponLimiter, async (request, response, next) =
       })),
       subtotal: selected.subtotal,
       coupon: selected.coupon,
+      cashback,
       total: selected.total,
       planTotals: quotes.map((quote) => ({
         code: quote.plan.code, label: quote.plan.label, minOrder: quote.plan.minOrder,
@@ -3189,6 +3222,22 @@ app.get('/api/products', async (request, response, next) => {
       params.push(section)
       conditions.push(`p.section_code = $${params.length}`)
     }
+    const cashbackAward = Number(request.query.cashback)
+    if (Number.isSafeInteger(cashbackAward) && cashbackAward > 0) {
+      if (!request.customer) return response.status(401).json({ message: 'Entre na sua conta para consultar estes produtos.' })
+      const award = await pool.query(`SELECT rules_snapshot FROM cashback_awards
+        WHERE id=$1 AND customer_id=$2 AND status='available' AND remaining_amount>0 AND expires_at>CURRENT_TIMESTAMP`,
+      [cashbackAward, request.customer.id])
+      if (!award.rows.length) return response.status(404).json({ message: 'Este saldo não está mais disponível.' })
+      const rules = award.rows[0].rules_snapshot
+      const columns = { products: 'p.external_id', suppliers: 'p.supplier_id', departments: 'p.department_code', sections: 'p.section_code' }
+      if (rules.spendScope !== 'all') {
+        const column = columns[rules.spendScope]
+        if (!column) return response.status(400).json({ message: 'Restrição de cashback inválida.' })
+        params.push((rules.spendValues || []).map(Number))
+        conditions.push(`${column}=ANY($${params.length}::integer[])`)
+      }
+    }
     if (Number.isSafeInteger(campaign) && campaign > 0) {
       const staffView = Boolean(request.staff)
       const selectedCampaign = await pool.query(
@@ -3275,6 +3324,7 @@ app.get('/api/products', async (request, response, next) => {
       Boolean(pricing?.isNetworkCustomer),
       pricing?.restrictedSupplierIds || [],
     )
+    const cashbackOffers = await cashbackOffersForProducts(pool, result.rows, request.customer, pricing)
     response.json({
       products: result.rows.map((row) => {
         const customerPrice = request.customer ? lowestPlanPrice(row, priceTables, pricing) : null
@@ -3306,6 +3356,7 @@ app.get('/api/products', async (request, response, next) => {
         priceDate: row.price_date,
         ordersLast30Days: Number(row.orders_last_30_days),
         campaignOffers: campaignOffers.get(Number(row.id)) || [],
+        cashbackOffers: cashbackOffers.get(Number(row.id)) || [],
         ...(request.staff ? { staffPriceRange: row.staff_min_price == null ? null : {
           min: Number(row.staff_min_price), max: Number(row.staff_max_price),
         } } : {}),
@@ -3504,6 +3555,7 @@ app.get('/api/products/:code', async (request, response, next) => {
     }
     const availability = request.staff ? new Map() : await productAvailability(pool, [row], pricing)
     const campaignOffers = await activeCampaignOffers(pool, [Number(row.id)], request.customer?.external_id, request.customer?.city, Boolean(request.staff), Boolean(pricing?.isNetworkCustomer), pricing?.restrictedSupplierIds || [])
+    const cashbackOffers = await cashbackOffersForProducts(pool, [row], request.customer, pricing)
     return response.json({ product: {
       id: Number(row.id), code: Number(row.external_id), supplierId: Number(row.supplier_id || 0),
       brand: row.brand, name: row.name, package: row.package || '', masterPackage: row.master_package || '',
@@ -3516,6 +3568,7 @@ app.get('/api/products/:code', async (request, response, next) => {
       image: productImageUrl(row), priceDate: row.price_date, ordersLast30Days: Number(row.orders_last_30_days || 0),
       ean: row.ean || '', manufacturerCode: row.manufacturer_code || '', ncm: row.ncm_code || '',
       campaignOffers: campaignOffers.get(Number(row.id)) || [],
+      cashbackOffers: cashbackOffers.get(Number(row.id)) || [],
       ...(request.staff ? { stocks: staffStocks, staffPricing } : {}),
     } })
   } catch (error) {
@@ -4178,8 +4231,10 @@ async function buildWinthorSendRequest(orderId) {
     throw new RequestError('Pedido anterior às regras de envio automático: libere digitando o NUMPED.', 409)
   }
   const items = await pool.query(
-    `SELECT p.external_id, oi.units, oi.line_total, oi.tax_increase_percent
+    `SELECT p.external_id, oi.units, oi.line_total, oi.tax_increase_percent,
+            COALESCE(cod.amount,0) AS cashback_discount
      FROM order_items oi JOIN products p ON p.id=oi.product_id
+     LEFT JOIN cashback_order_discounts cod ON cod.order_item_id=oi.id
      WHERE oi.order_id=$1 ORDER BY oi.id`,
     [orderId],
   )
@@ -4195,7 +4250,7 @@ async function buildWinthorSendRequest(orderId) {
     couponLeft = money2(couponLeft - share)
     // O preco vai COM o acrescimo de cliente isento: pela API o WinThor nao o aplica sozinho
     // (so na digitacao pela rotina 316). A API Omega confere contra a tabela com acrescimo.
-    const unitPrice = (lineTotal - share) / Number(item.units)
+    const unitPrice = (lineTotal - share - Number(item.cashback_discount || 0)) / Number(item.units)
     return { productId: Number(item.external_id), quantity: Number(item.units), sellPrice: unitPrice.toFixed(6) }
   })
   const stockBranch = String(order.stock_branch || 1)
@@ -4964,6 +5019,11 @@ app.post('/api/orders', couponLimiter, async (request, response, next) => {
     }
   }
 
+  const redemptionDiscountLimit = parsed.data.cashbackAmount > 0 ? await cashbackDiscountLimit({ fresh: true }) : null
+  if (parsed.data.cashbackAmount > 0 && redemptionDiscountLimit == null) {
+    return response.status(503).json({ message: 'Não foi possível conferir o limite de uso do cashback agora. Tente novamente em instantes.' })
+  }
+
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
@@ -5021,6 +5081,8 @@ app.post('/api/orders', couponLimiter, async (request, response, next) => {
     }
     const { subtotal, total, coupon } = await applyCoupon(client, parsed.data.couponCode, priced.lines, request.customer.id, { lock: true, isNetworkCustomer: pricing.isNetworkCustomer })
     const { lines } = priced
+    const orderTotal = money2(total - parsed.data.cashbackAmount)
+    if (orderTotal <= 0) throw new RequestError('O cashback não pode abater o pedido inteiro.', 409)
 
     // Pedido minimo do plano escolhido (PCPLPAG.VLMINPEDIDO), sobre o subtotal antes do cupom.
     const minimumOrder = planMinimumOrder(selectedPlan)
@@ -5032,7 +5094,7 @@ app.post('/api/orders', couponLimiter, async (request, response, next) => {
         message: `O pedido mínimo no plano ${selectedPlan.label} é R$ ${brl(minimumOrder)}. Adicione mais R$ ${brl(minimumOrder - subtotal)} ou escolha outro plano.`,
       })
     }
-    if (total > conditions.availableCredit) {
+    if (orderTotal > conditions.availableCredit) {
       await client.query('ROLLBACK')
       return response.status(400).json({
         message: `O total do pedido excede o limite de crédito disponível de R$ ${conditions.availableCredit.toFixed(2).replace('.', ',')}.`,
@@ -5057,10 +5119,11 @@ app.post('/api/orders', couponLimiter, async (request, response, next) => {
       `INSERT INTO orders (customer_id, status, payment_plan, payment_plan_label, stock_branch, total, notes, charging_code, charging_label,
          referral_seller_code, referral_seller_name, referral_pending_code, winthor_retry_at)
        VALUES ($1,'analysis',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,CURRENT_TIMESTAMP + INTERVAL '2 minutes') RETURNING id, created_at`,
-      [request.customer.id, parsed.data.paymentPlan, String(selectedPlan.label).slice(0, 160), pricing.stockBranch, total.toFixed(2), parsed.data.notes,
+      [request.customer.id, parsed.data.paymentPlan, String(selectedPlan.label).slice(0, 160), pricing.stockBranch, orderTotal.toFixed(2), parsed.data.notes,
         charging.code, charging.label, referral?.code ?? null, referral?.rawName ?? null, referralPendingCode],
     )
     const order = orderResult.rows[0]
+    const orderItemIds = new Map()
     const insertLines = async (orderId, orderLines) => {
       for (const line of orderLines) {
         const insertedItem = await client.query(
@@ -5071,6 +5134,7 @@ app.post('/api/orders', couponLimiter, async (request, response, next) => {
             Boolean(line.isGift) || line.lineTotal <= 0, line.campaignCode,
             line.isGift ? null : line.tablePrice, line.isGift ? null : line.taxIncreasePercent],
         )
+        orderItemIds.set(line, Number(insertedItem.rows[0].id))
         const consumedCodes = new Set([...(line.giftCampaignCodes || []),
           ...(!line.isGift && line.campaignCode && Number(line.discountAmount) > 0 ? [line.campaignCode] : [])])
         for (const code of consumedCodes) {
@@ -5100,6 +5164,15 @@ app.post('/api/orders', couponLimiter, async (request, response, next) => {
         [order.id, coupon.id, coupon.code, coupon.description, coupon.discountType, coupon.discountValue, coupon.eligibleSubtotal, coupon.discountAmount],
       )
     }
+    const cashback = await reserveCashbackCheckout(client, {
+      orderId: order.id, customer: request.customer, lines, itemIds: orderItemIds,
+      isNetwork: pricing.isNetworkCustomer, coupon, total,
+      requestedAmount: parsed.data.cashbackAmount, maxDiscountPercent: redemptionDiscountLimit,
+      expectedCampaigns: parsed.data.expectedCashbackCampaigns,
+    })
+    if (cashback.earning + 0.001 < parsed.data.expectedCashbackEarning) {
+      throw new RequestError('A oferta de cashback mudou. Revise o pedido antes de confirmar.', 409)
+    }
     await queueOrderStage(client, order.id, 'analysis')
     await client.query('DELETE FROM customer_cart_items WHERE customer_id=$1', [request.customer.id])
     await client.query(
@@ -5113,7 +5186,8 @@ app.post('/api/orders', couponLimiter, async (request, response, next) => {
       order: {
         id: Number(order.id),
         number: 'Pedido pendente',
-        total,
+        total: orderTotal,
+        cashback,
         paymentPlan: parsed.data.paymentPlan,
         paymentPlanLabel: selectedPlan.label,
         chargingLabel: charging.label,
@@ -5125,7 +5199,7 @@ app.post('/api/orders', couponLimiter, async (request, response, next) => {
   } catch (error) {
     await client.query('ROLLBACK')
     markInvalidCoupon(response, error)
-    if (error instanceof RequestError) return response.status(error.status).json({ message: error.message })
+    if (error instanceof RequestError || error?.status === 409) return response.status(error.status).json({ message: error.message })
     next(error)
   } finally {
     client.release()
@@ -5133,6 +5207,7 @@ app.post('/api/orders', couponLimiter, async (request, response, next) => {
 })
 
 registerOrderReportRoute(app, pool)
+registerCashbackRoutes(app, pool, requireCommercialAccess, async () => (await cashbackDiscountLimit({ fresh: true })) != null)
 
 if (existsSync(distDir)) {
   app.use(express.static(distDir, {
@@ -5169,6 +5244,19 @@ initializeDatabase()
     app.listen(port, '0.0.0.0', () => console.info(`[api] disponível em http://localhost:${port}`))
     startOrderEmailWorker()
     startOrderSendRetryWorker()
+    if (omegaApiConfig()) {
+      let cashbackChecking = false
+      const checkCashback = async () => {
+        if (cashbackChecking) return
+        cashbackChecking = true
+        try {
+          await reconcileCashback(pool, (numpeds) => postOmegaOrderAction('/v1/winthor/pedidos/faturamento', { numpeds }))
+        } catch (error) { console.warn('[cashback] conferência de faturamento adiada:', error.message) }
+        finally { cashbackChecking = false }
+      }
+      setInterval(checkCashback, 10 * 60_000).unref()
+      void checkCashback()
+    }
     if (omegaApiConfig()) {
       let checking = false
       const check = async () => {

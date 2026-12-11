@@ -2,6 +2,7 @@ import { confirmDialog, messageDialog } from "./ConfirmDialog"
 import { useEffect, useState } from "react";
 import {
   BadgePercent,
+  Coins,
   ChevronDown,
   CircleX,
   Heart,
@@ -27,7 +28,14 @@ import { ContentSkeleton } from "./Skeleton";
 import type { Customer, Order, Product } from "./types";
 import { formatDocument, formatPhone, formatPostalCode } from "./validation";
 
-type CustomerTab = "orders" | "favorites" | "profile" | "security";
+type CustomerTab = "orders" | "favorites" | "profile" | "security" | "cashback";
+type Wallet = {
+  available: number; pending: number; expiringSoon: number;
+  groups: Array<{ spendScope: string; spendValues: string[]; amount: number; awardId: number; label: string }>;
+  awards: Array<{ id: number; orderId: number; productCode: number; title: string; planned: number; confirmed: number; remaining: number; reversed: number; spent: number; status: string; availableAt: string | null; expiresAt: string | null; createdAt: string; spendScope: string; spendValues: string[]; reviewReason?: string | null }>;
+  redemptions: Array<{ orderId: number; amount: number; status: string; createdAt: string; campaign: string }>;
+}
+const tabTitle = (tab: CustomerTab) => ({ orders: 'Meus pedidos', favorites: 'Favoritos', profile: 'Dados e endereço', security: 'Segurança', cashback: 'Cashback' })[tab];
 
 function paymentLabel(value: string) {
   return (
@@ -53,6 +61,8 @@ export default function OrdersPage() {
   const [historyHasMore, setHistoryHasMore] = useState(false);
   const [favorites, setFavorites] = useState<Product[]>([]);
   const [tab, setTab] = useState<CustomerTab>("orders");
+  const [wallet, setWallet] = useState<Wallet | null>(null);
+  const [walletLoading, setWalletLoading] = useState(false);
   const [orderSearch, setOrderSearch] = useState("");
   const [orderStatusFilter, setOrderStatusFilter] = useState("");
   const [loading, setLoading] = useState(true);
@@ -144,6 +154,13 @@ export default function OrdersPage() {
     setTab(nextTab);
     setError("");
     setNotice("");
+    if (nextTab === 'cashback') {
+      setWalletLoading(true);
+      authenticatedFetch('/api/customer/cashback', { cache: 'no-store' })
+        .then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.message); setWallet(data) })
+        .catch((reason) => setError(reason instanceof Error ? reason.message : 'Não foi possível carregar a carteira.'))
+        .finally(() => setWalletLoading(false));
+    }
   }
 
   async function removeFavorite(product: Product) {
@@ -248,16 +265,22 @@ export default function OrdersPage() {
     }
   }
 
+  const walletLedger = wallet ? [
+    ...wallet.awards.map((award) => ({ kind: 'award' as const, createdAt: award.createdAt, award })),
+    ...wallet.redemptions.map((redemption) => ({ kind: 'redemption' as const, createdAt: redemption.createdAt, redemption })),
+  ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()) : [];
+
   return (
     <main className="customer-orders-page">
       <PublicSiteHeader />
       <section className="container customer-orders-content">
-        <div className="customer-breadcrumb"><a href="/">Início</a><span>›</span><span>Minha conta</span><span>›</span><strong>{tab === "orders" ? "Meus pedidos" : tab === "favorites" ? "Favoritos" : tab === "profile" ? "Dados e endereço" : "Segurança"}</strong></div>
+        <div className="customer-breadcrumb"><a href="/">Início</a><span>›</span><span>Minha conta</span><span>›</span><strong>{tabTitle(tab)}</strong></div>
         <div className="customer-account-layout">
         <aside className="customer-account-sidebar">
           <h1>Minha conta</h1>
         <nav className="customer-account-tabs" aria-label="Minha conta">
           <button type="button" className={tab === "orders" ? "active" : ""} onClick={() => changeTab("orders")}><ShoppingBag /> Meus pedidos</button>
+          <button type="button" className={tab === "cashback" ? "active" : ""} onClick={() => changeTab("cashback")}><Coins /> Cashback</button>
           <button type="button" className={tab === "favorites" ? "active" : ""} onClick={() => changeTab("favorites")}><Heart /> Favoritos {favorites.length > 0 && <b>{favorites.length}</b>}</button>
           <button type="button" className={tab === "profile" ? "active" : ""} onClick={() => changeTab("profile")}><Settings /> Dados e endereço</button>
           <button type="button" className={tab === "security" ? "active" : ""} onClick={() => changeTab("security")}><KeyRound /> Segurança</button>
@@ -265,7 +288,7 @@ export default function OrdersPage() {
         </aside>
         <div className="customer-account-main">
         <div className="customer-area-heading">
-          <h2>{tab === "orders" ? "Meus pedidos" : tab === "favorites" ? "Favoritos" : tab === "profile" ? "Dados e endereço" : "Segurança"}</h2>
+          <h2>{tabTitle(tab)}</h2>
           {customer && !customer.canOrder && (
             <div className="registration-chip pending">
               <LoaderCircle />
@@ -400,6 +423,9 @@ export default function OrdersPage() {
                             </p>
                           )}
                           {order.coupon && <p className="order-coupon-summary"><BadgePercent size={17} /><span>Cupom <strong>{order.coupon.code}</strong> · {order.coupon.description}</span><b>- {money.format(order.coupon.discountAmount)}</b></p>}
+                          {Boolean(order.cashbackUsed) && <p className="order-cashback-note">Você usou {money.format(order.cashbackUsed || 0)} de cashback neste pedido.</p>}
+                          {Boolean(order.cashbackEarned) && <p className="order-cashback-note">{order.cashbackPending ? 'Você pode ganhar' : 'Você ganhou'} {money.format(order.cashbackEarned || 0)} de cashback neste pedido. Consulte a carteira para ver quando ficará disponível.</p>}
+                          {Boolean(order.cashbackAdjusted) && <p className="order-cashback-note">O cashback foi ajustado em {money.format(order.cashbackAdjusted || 0)} porque houve diferença entre os itens pedidos e os efetivamente faturados ou uma devolução.</p>}
                           <footer>
                             <span>Total do pedido</span>
                             <strong>{money.format(order.total)}</strong>
@@ -444,6 +470,12 @@ export default function OrdersPage() {
                 {historyError && <div className="staff-alert error">{historyError} <button type="button" onClick={() => void loadHistory(historyOffset)}>Tentar novamente</button></div>}
                 {historyHasMore && !historyLoading && <button type="button" className="secondary-button" onClick={() => void loadHistory(historyOffset)}>Ver pedidos anteriores</button>}
               </div>}
+              {tab === 'cashback' && (walletLoading ? <ContentSkeleton cards={2} /> : wallet ? <section className="customer-wallet">
+                <p>Seu cashback para usar na loja é liberado após a confirmação do faturamento e o prazo da oferta.</p>
+                <div className="customer-wallet-totals"><article><small>Saldo disponível</small><strong>{money.format(wallet.available)}</strong></article><article><small>Saldo pendente</small><strong>{money.format(wallet.pending)}</strong></article><article><small>A vencer nos próximos 30 dias</small><strong>{money.format(wallet.expiringSoon)}</strong></article></div>
+                {wallet.groups.length > 0 && <><h3>Onde você pode usar</h3><div className="customer-wallet-groups">{wallet.groups.map((group, index) => <article key={`${group.spendScope}-${index}`}><strong>{money.format(group.amount)}</strong><span>Para usar em {group.spendScope === 'all' ? 'toda a loja' : group.label}</span><a href={`/?cashback=${group.awardId}`}>Ver produtos participantes</a></article>)}</div></>}
+                <h3>Extrato</h3>{walletLedger.length === 0 ? <div className="staff-empty">Você ainda não tem lançamentos de cashback.</div> : <div className="customer-wallet-ledger">{walletLedger.map((entry, index) => entry.kind === 'award' ? <article key={`a-${entry.award.id}`}><div><strong>{entry.award.title}</strong><small>Pedido #{entry.award.orderId} · produto {entry.award.productCode} · {formatBrasiliaDateTime(entry.award.createdAt)}</small><small>{entry.award.status === 'pending' ? 'Pendente de confirmação ou prazo' : entry.award.status === 'available' ? `Disponível até ${entry.award.expiresAt ? formatBrasiliaDateTime(entry.award.expiresAt) : 'confirmação da validade'}` : entry.award.status === 'expired' ? 'Expirado' : entry.award.status === 'review' ? 'Ajuste em análise' : entry.award.status === 'adjusted' ? 'Ajustado após devolução' : 'Cancelado'}</small>{entry.award.reviewReason && <small>{entry.award.reviewReason}</small>}</div><b>+ {money.format(entry.award.status === 'pending' ? entry.award.planned - entry.award.reversed : entry.award.confirmed)}</b></article> : <article key={`r-${index}`}><div><strong>Cashback usado no pedido #{entry.redemption.orderId}</strong><small>{entry.redemption.campaign} · {formatBrasiliaDateTime(entry.redemption.createdAt)}</small></div><b>- {money.format(entry.redemption.amount)}</b></article>)}</div>}
+              </section> : <div className="staff-empty">Não foi possível carregar a carteira.</div>)}
               {tab === "favorites" &&
                 (favorites.length ? (
                   <div className="customer-favorites-grid">

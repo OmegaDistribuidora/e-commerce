@@ -435,3 +435,102 @@ CREATE TABLE IF NOT EXISTS supplier_logos (
   image_data BYTEA,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Cashback: a campanha guarda as regras publicadas; cada pedido guarda uma
+-- fotografia dessas regras em seus lançamentos para não reescrever o passado.
+CREATE TABLE IF NOT EXISTS cashback_campaigns (
+  id BIGSERIAL PRIMARY KEY,
+  internal_name VARCHAR(160) NOT NULL,
+  title VARCHAR(160) NOT NULL,
+  budget NUMERIC(14,2) NOT NULL CHECK (budget > 0),
+  starts_at TIMESTAMPTZ NOT NULL,
+  ends_at TIMESTAMPTZ NOT NULL,
+  state VARCHAR(12) NOT NULL DEFAULT 'draft' CHECK (state IN ('draft','active','paused','ended')),
+  customer_codes INTEGER[] NOT NULL DEFAULT '{}',
+  earn_scope VARCHAR(16) NOT NULL DEFAULT 'all' CHECK (earn_scope IN ('all','products','suppliers','departments','sections')),
+  earn_values TEXT[] NOT NULL DEFAULT '{}',
+  excluded_product_codes INTEGER[] NOT NULL DEFAULT '{}',
+  exclude_network_customers BOOLEAN NOT NULL DEFAULT TRUE,
+  exclude_club_discount BOOLEAN NOT NULL DEFAULT TRUE,
+  exclude_coupon BOOLEAN NOT NULL DEFAULT TRUE,
+  earn_type VARCHAR(16) NOT NULL DEFAULT 'percent' CHECK (earn_type IN ('percent','per_order','per_unit','per_box')),
+  earn_value NUMERIC(14,4) NOT NULL CHECK (earn_value > 0),
+  minimum_quantity INTEGER NOT NULL DEFAULT 1 CHECK (minimum_quantity > 0),
+  minimum_scope VARCHAR(12) NOT NULL DEFAULT 'eligible' CHECK (minimum_scope IN ('eligible','cart')),
+  cap_per_order NUMERIC(14,2),
+  cap_per_customer NUMERIC(14,2),
+  delay_days INTEGER NOT NULL DEFAULT 15 CHECK (delay_days BETWEEN 0 AND 365),
+  box_fractional BOOLEAN NOT NULL DEFAULT FALSE,
+  combine_skus BOOLEAN NOT NULL DEFAULT FALSE,
+  allow_stack BOOLEAN NOT NULL DEFAULT FALSE,
+  validity_days INTEGER NOT NULL DEFAULT 90 CHECK (validity_days BETWEEN 1 AND 730),
+  spend_scope VARCHAR(16) NOT NULL DEFAULT 'all' CHECK (spend_scope IN ('all','products','suppliers','departments','sections')),
+  spend_values TEXT[] NOT NULL DEFAULT '{}',
+  min_redeem_order NUMERIC(14,2) NOT NULL DEFAULT 0,
+  max_redeem_percent NUMERIC(5,2) NOT NULL DEFAULT 20 CHECK (max_redeem_percent BETWEEN 0 AND 100),
+  max_redeem_amount NUMERIC(14,2),
+  version INTEGER NOT NULL DEFAULT 1,
+  created_by BIGINT REFERENCES staff_users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CHECK (ends_at > starts_at)
+);
+CREATE INDEX IF NOT EXISTS idx_cashback_campaigns_live ON cashback_campaigns(state, starts_at, ends_at);
+
+CREATE TABLE IF NOT EXISTS cashback_awards (
+  id BIGSERIAL PRIMARY KEY,
+  campaign_id BIGINT NOT NULL REFERENCES cashback_campaigns(id),
+  order_id BIGINT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  order_item_id BIGINT NOT NULL REFERENCES order_items(id) ON DELETE CASCADE,
+  customer_id BIGINT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  product_id INTEGER NOT NULL REFERENCES products(id),
+  product_code INTEGER NOT NULL,
+  ordered_units INTEGER NOT NULL CHECK (ordered_units > 0),
+  planned_amount NUMERIC(14,2) NOT NULL CHECK (planned_amount >= 0),
+  confirmed_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
+  remaining_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
+  reversed_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
+  status VARCHAR(16) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','available','cancelled','expired','review','adjusted')),
+  invoice_at TIMESTAMPTZ,
+  available_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ,
+  rules_snapshot JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (campaign_id, order_item_id)
+);
+CREATE INDEX IF NOT EXISTS idx_cashback_awards_customer ON cashback_awards(customer_id, status, expires_at);
+CREATE INDEX IF NOT EXISTS idx_cashback_awards_order ON cashback_awards(order_id);
+CREATE INDEX IF NOT EXISTS idx_cashback_awards_due ON cashback_awards(status, available_at);
+
+CREATE TABLE IF NOT EXISTS cashback_redemptions (
+  id BIGSERIAL PRIMARY KEY,
+  order_id BIGINT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  award_id BIGINT NOT NULL REFERENCES cashback_awards(id),
+  customer_id BIGINT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+  status VARCHAR(12) NOT NULL DEFAULT 'reserved' CHECK (status IN ('reserved','spent','released')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (order_id, award_id)
+);
+CREATE INDEX IF NOT EXISTS idx_cashback_redemptions_order ON cashback_redemptions(order_id);
+
+CREATE TABLE IF NOT EXISTS cashback_order_discounts (
+  order_item_id BIGINT PRIMARY KEY REFERENCES order_items(id) ON DELETE CASCADE,
+  order_id BIGINT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  amount NUMERIC(14,2) NOT NULL CHECK (amount > 0)
+);
+CREATE INDEX IF NOT EXISTS idx_cashback_order_discounts_order ON cashback_order_discounts(order_id);
+
+CREATE TABLE IF NOT EXISTS cashback_manual_reviews (
+  id BIGSERIAL PRIMARY KEY,
+  award_id BIGINT NOT NULL REFERENCES cashback_awards(id),
+  customer_id BIGINT NOT NULL REFERENCES customers(id),
+  amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+  reason TEXT NOT NULL,
+  resolved_at TIMESTAMPTZ,
+  resolved_by BIGINT REFERENCES staff_users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (award_id, reason)
+);
