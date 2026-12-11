@@ -679,7 +679,8 @@ export function registerCashbackRoutes(app, pool, requireCommercialAccess, canAc
   app.get('/api/staff/cashback/reviews', requireCommercialAccess, async (_request, response, next) => {
     try {
       const result = await pool.query(`SELECT r.id,r.award_id,r.customer_id,r.amount,r.reason,r.created_at,
-        o.id AS order_id,c.external_id AS customer_code,c.name AS customer_name
+        o.id AS order_id,c.external_id AS customer_code,
+        COALESCE(NULLIF(c.trade_name, ''), c.legal_name) AS customer_name
         FROM cashback_manual_reviews r JOIN cashback_awards a ON a.id=r.award_id
         JOIN orders o ON o.id=a.order_id JOIN customers c ON c.id=r.customer_id
         WHERE r.resolved_at IS NULL ORDER BY r.created_at DESC LIMIT 200`)
